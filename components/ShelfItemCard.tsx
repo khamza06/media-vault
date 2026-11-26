@@ -123,12 +123,10 @@ export default function ShelfItemCard({
         className="block rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
       >
         <div
-          className={`glass-panel-soft relative aspect-[2/3] overflow-hidden rounded-xl transition-all duration-300 group-hover:border-blue-400/30 group-hover:shadow-[0_0_20px_rgba(59,130,246,0.22)] ${
-            isSelected ? 'border-blue-400/70 shadow-[0_0_24px_rgba(59,130,246,0.35)]' : ''
-          }`}
+          className="glass-panel-soft vault-shelf-cover relative aspect-[2/3] overflow-hidden rounded-xl transition-colors duration-300"
         >
           <div className="absolute inset-0 z-10 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent opacity-90" />
-          <div className="absolute inset-0 z-10 bg-[radial-gradient(circle_at_top,_rgba(96,165,250,0.18),_transparent_28%)] opacity-0 transition duration-300 group-hover:opacity-100" />
+          <div className="absolute inset-0 z-10 vault-cover-highlight opacity-0 transition duration-300 group-hover:opacity-100" />
 
           {isSelectionMode ? (
             <span

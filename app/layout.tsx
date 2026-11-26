@@ -14,6 +14,7 @@ import { getRequestLocale, getRequestMetadataLanguage } from '../lib/i18n-server
 import { t } from '../lib/i18n'
 import { ui } from '../lib/ui-i18n'
 import './globals.css'
+import './cinema-night.css'
 
 const manrope = localFont({
   src: './fonts/Manrope-Variable.ttf',
@@ -118,7 +119,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export const viewport: Viewport = {
   colorScheme: 'dark',
-  themeColor: '#0f172a',
+  themeColor: '#080b12',
   interactiveWidget: 'resizes-content',
   viewportFit: 'cover',
 }

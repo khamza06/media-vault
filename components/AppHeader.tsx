@@ -108,17 +108,17 @@ export default function AppHeader({
   if (isPublicRoute || !userId) {
     return (
       <header className="vault-container safe-top sticky top-0 z-40 pt-3">
-        <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/95 px-3 py-3 shadow-lg shadow-slate-950/20 sm:px-5">
+        <div className="flex min-w-0 items-center justify-between gap-3 rounded-xl vault-navigation px-3 py-3 sm:px-5">
           <Link
             href="/"
             className="inline-flex shrink-0 items-center gap-2 text-lg font-bold tracking-tight text-white transition hover:text-blue-300 sm:gap-3 sm:text-2xl"
           >
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/20 text-sm font-semibold text-blue-200 shadow-[0_0_30px_rgba(59,130,246,0.2)]">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl vault-brand-mark text-sm font-semibold">
               MV
             </span>
             <span>
               Vault
-              <span className="text-blue-400">.</span>
+              <span className="vault-brand-dot">.</span>
             </span>
           </Link>
 
@@ -136,18 +136,18 @@ export default function AppHeader({
   return (
     <>
       <header className="vault-container safe-top sticky top-0 z-40 pt-3">
-        <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-slate-800 bg-slate-950/95 px-3 py-3 shadow-lg shadow-slate-950/20 sm:px-5 md:py-4">
+        <div className="flex min-w-0 flex-col gap-3 rounded-xl vault-navigation px-3 py-3 sm:px-5 md:py-4">
           <div className="relative z-20 flex min-w-0 items-center gap-2 md:grid md:grid-cols-[auto_minmax(0,1fr)_auto] md:gap-4">
             <Link
               href="/"
               className="inline-flex shrink-0 items-center gap-2 text-lg font-bold tracking-tight text-white transition hover:text-blue-300 sm:gap-3 sm:text-2xl"
             >
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/20 text-sm font-semibold text-blue-200 shadow-[0_0_30px_rgba(59,130,246,0.2)]">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl vault-brand-mark text-sm font-semibold">
                 MV
               </span>
               <span>
                 Vault
-                <span className="text-blue-400">.</span>
+                <span className="vault-brand-dot">.</span>
               </span>
             </Link>
 
@@ -161,7 +161,7 @@ export default function AppHeader({
               </span>
               <AddModal
                 listenForExternalOpen
-                triggerClassName="min-h-11 rounded-xl border border-blue-300/20 bg-blue-500 px-5 py-2.5 text-sm font-semibold text-white shadow-[0_0_24px_rgba(59,130,246,0.28)] transition-all duration-300 hover:bg-blue-400"
+                triggerClassName="min-h-11 rounded-xl border border-blue-300/20 bg-blue-500 px-5 py-2.5 text-sm font-semibold text-white transition-all duration-300 hover:bg-blue-400"
                 triggerContent={t('common.addNew')}
               />
               <div ref={utilityMenuRef} className="relative">
@@ -369,7 +369,7 @@ export default function AppHeader({
               <button type="button" onClick={() => {
                 setIsMobileMenuOpen(false)
                 requestAnimationFrame(() => dispatchOpenAddModal())
-              }} className="w-full min-h-12 rounded-xl bg-blue-500 px-4 py-3 text-sm font-semibold text-white shadow-[0_0_24px_rgba(59,130,246,0.28)] transition hover:bg-blue-400">
+              }} className="w-full min-h-12 rounded-xl bg-blue-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-400">
                 {t('common.addNew')}
               </button>
 
@@ -400,7 +400,7 @@ function MobileMenuLink({
       aria-current={isActive ? 'page' : undefined}
       className={`inline-flex min-h-12 items-center justify-center rounded-xl border px-4 py-3 text-base font-medium transition ${
         isActive
-          ? 'border-blue-400/30 bg-blue-500/20 text-white shadow-[0_0_20px_rgba(59,130,246,0.22)]'
+          ? 'vault-nav-active'
           : 'border-white/8 bg-white/5 text-slate-300 hover:border-blue-400/20 hover:bg-white/10 hover:text-white'
       }`}
     >
@@ -424,7 +424,7 @@ function NavLink({
       aria-current={isActive ? 'page' : undefined}
       className={`shrink-0 rounded-xl border px-4 py-2 text-sm font-medium transition ${
         isActive
-          ? 'border-blue-400/30 bg-blue-500/20 text-white shadow-[0_0_20px_rgba(59,130,246,0.22)]'
+          ? 'vault-nav-active'
           : 'border-white/8 bg-white/5 text-slate-300 hover:border-blue-400/20 hover:bg-white/10 hover:text-white'
       }`}
     >

@@ -26,14 +26,14 @@ export default function MobileTabBar({
 
   return (
     <nav aria-label={t('nav.mobileNavigation')} className="safe-bottom fixed inset-x-0 bottom-4 z-[100] px-4 pb-2 md:hidden">
-      <div className="mx-auto grid w-[min(22rem,calc(100vw-2rem))] grid-cols-5 items-center gap-1 rounded-xl border border-slate-700/80 bg-slate-900/90 px-2 py-2.5 shadow-[0_16px_40px_rgba(2,6,23,0.4)] backdrop-blur-xl">
+      <div className="mx-auto grid w-full max-w-sm grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-0.5 rounded-xl vault-navigation px-1.5 py-2.5">
         <TabLink href="/" icon={<House className="h-5 w-5" />} isActive={pathname === '/' || pathname.startsWith('/items/') || pathname.startsWith('/shelves/')} label={t('nav.library')} />
         <TabLink href="/discover" icon={<Compass className="h-5 w-5" />} isActive={pathname === '/discover'} label={t('nav.discover')} />
 
         <button
           type="button"
           onClick={() => dispatchOpenAddModal()}
-          className="inline-flex min-h-12 min-w-0 w-full items-center justify-center rounded-xl bg-blue-500 px-2 py-3 text-white shadow-[0_8px_24px_rgba(59,130,246,0.24)]"
+          className="inline-flex min-h-12 min-w-0 w-full items-center justify-center rounded-xl bg-blue-500 px-2 py-3 text-white transition hover:bg-blue-400"
           aria-label={t('common.addNew')}
         >
           <Sparkles className="h-5 w-5" aria-hidden="true" />
@@ -72,9 +72,9 @@ function TabLink({
       href={href}
       aria-label={label}
       aria-current={isActive ? 'page' : undefined}
-      className={`inline-flex min-h-12 min-w-0 w-full flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-medium transition ${
+      className={`inline-flex min-h-12 min-w-0 w-full flex-col items-center justify-center gap-1 rounded-xl px-0.5 py-2 text-[11px] font-medium transition ${
         isActive
-          ? 'border border-blue-400/30 bg-blue-500/18 text-white shadow-[0_0_28px_rgba(59,130,246,0.32)]'
+          ? 'border vault-nav-active'
           : 'text-slate-300 hover:bg-white/5 hover:text-white'
       }`}
     >

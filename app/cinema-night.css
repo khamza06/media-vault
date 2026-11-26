@@ -1,0 +1,47 @@
+@layer components {
+  .vault-navigation {
+    border: 1px solid var(--surface-border);
+    background-color: var(--surface-strong);
+    box-shadow: var(--surface-shadow);
+  }
+
+  .vault-nav-active {
+    border-color: rgb(167 139 250 / 0.55);
+    background-color: var(--color-blue-900);
+    color: var(--color-slate-100);
+  }
+
+  .vault-brand-mark {
+    border: 1px solid rgb(167 139 250 / 0.32);
+    background-color: var(--color-blue-900);
+    color: var(--color-blue-200);
+  }
+
+  .vault-brand-dot {
+    color: color-mix(in srgb, var(--vault-rose) 52%, white);
+  }
+
+  .vault-cover-placeholder {
+    background: linear-gradient(155deg, var(--color-blue-900), var(--surface-soft) 68%);
+  }
+
+  .vault-cover-highlight {
+    background: radial-gradient(ellipse at top, rgb(167 139 250 / 0.14), transparent 58%);
+  }
+}
+
+a[aria-pressed="true"] .vault-shelf-cover {
+  border-color: var(--color-blue-400);
+}
+
+/* Keep white button labels readable when a hover utility uses the lighter accent. */
+@media (hover: hover) {
+  .group:hover .vault-shelf-cover {
+    border-color: rgb(167 139 250 / 0.65);
+  }
+
+  .text-white.hover\:bg-blue-400:enabled:hover,
+  a.text-white.hover\:bg-blue-400:hover {
+    background-color: #514ac8;
+  }
+}
