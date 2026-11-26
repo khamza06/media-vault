@@ -369,11 +369,13 @@ export async function quickUpdateItemAction(
         ? Math.min(progress, totalProgress)
         : progress
 
-    payload.progress = nextProgress
-    payload.last_progress_at = nextProgress > 0 ? new Date().toISOString() : null
+    if (nextProgress !== (currentItem.progress ?? 0)) {
+      payload.progress = nextProgress
+      payload.last_progress_at = nextProgress > 0 ? new Date().toISOString() : null
+    }
 
     if (!payload.status) {
-      if (isMovieType(currentItem.type ?? '') && nextProgress >= 1) {
+      if (isMovieType(currentItem.type ?? '') && nextProgress >= 1 && currentItem.status !== 'Completed') {
         payload.status = 'Completed'
       } else if (nextProgress > 0 && currentItem.status === 'Planning') {
         payload.status = usesPageProgress(currentItem.type ?? '') ? 'Reading' : 'Watching'
