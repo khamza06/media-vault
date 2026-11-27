@@ -236,10 +236,11 @@ export default function AppHeader({
           </div>
 
           <nav aria-label={t('nav.navigation')} className="scrollbar-hide relative z-10 hidden items-center gap-2 overflow-x-auto pb-1 md:flex">
+            <NavLink href="/" isActive={pathname === '/'}>{t('nav.home')}</NavLink>
             <NavLink
-              href="/"
+              href="/library"
               isActive={
-                pathname === '/' ||
+                pathname === '/library' ||
                 pathname.startsWith('/items/') ||
                 pathname.startsWith('/shelves/')
               }
@@ -295,10 +296,13 @@ export default function AppHeader({
               ) : null}
 
               <div className="grid gap-3">
+                <MobileMenuLink href="/" isActive={pathname === '/'} onNavigate={() => setIsMobileMenuOpen(false)}>
+                  {t('nav.home')}
+                </MobileMenuLink>
                 <MobileMenuLink
-                  href="/"
+                  href="/library"
                   isActive={
-                    pathname === '/' ||
+                    pathname === '/library' ||
                     pathname.startsWith('/items/') ||
                     pathname.startsWith('/shelves/')
                   }

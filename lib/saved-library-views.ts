@@ -17,7 +17,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function isLibraryViewPath(path: unknown): path is string {
-  if (path === '/') return true
+  if (path === '/' || path === '/library') return true
   return typeof path === 'string' && /^\/shelves\/[a-z-]+$/.test(path)
     && !!getShelfDefinitionBySlug(path.slice('/shelves/'.length))
 }
@@ -54,7 +54,8 @@ export function getSavedLibraryViewHref(view: SavedLibraryView) {
   const params = writeLibraryFiltersToSearchParams(new URLSearchParams(), view.filters)
   if (view.favoritesOnly) params.set('favorites', '1')
   const query = params.toString()
-  return query ? `${view.pathname}?${query}` : view.pathname
+  const pathname = view.pathname === '/' ? '/library' : view.pathname
+  return query ? `${pathname}?${query}` : pathname
 }
 
 export function pickPlanningItem(items: readonly MediaItem[], random = Math.random) {

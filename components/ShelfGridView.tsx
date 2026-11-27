@@ -25,6 +25,7 @@ import LibraryFilterControls from './LibraryFilterControls'
 import type { AddToListOption } from './lists/AddToListButton'
 import ShelfItemCard from './ShelfItemCard'
 import LibraryTools from './LibraryTools'
+import { useLibraryReturnScroll } from './useLibraryReturnScroll'
 import { useVaultPreferences } from './VaultPreferencesProvider'
 
 export default function ShelfGridView({
@@ -63,6 +64,7 @@ export default function ShelfGridView({
   const favoritesOnly = searchParams.get('favorites') === '1'
   const currentQuery = searchParams.toString()
   const currentReturnTo = currentQuery ? `${pathname}?${currentQuery}` : pathname
+  useLibraryReturnScroll(currentReturnTo)
 
   useEffect(() => {
     setLiveItems(items)

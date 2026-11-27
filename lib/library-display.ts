@@ -35,7 +35,7 @@ export function getShelfDisplay(locale: Locale, key: MediaShelfKey) {
 }
 
 export function getSavedViewLocationLabel(locale: Locale, pathname: string) {
-  if (pathname === '/') return t(locale, 'nav.library')
+  if (pathname === '/' || pathname === '/library') return t(locale, 'nav.library')
   const shelf = getShelfDefinitionBySlug(pathname.split('/').at(-1) ?? '')
   return shelf ? t(locale, 'savedViews.shelf', { name: getShelfDisplay(locale, shelf.key).label }) : t(locale, 'savedViews.genericShelf')
 }

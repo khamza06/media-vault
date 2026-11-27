@@ -105,7 +105,6 @@ describe('Library display localization without filter mutations', () => {
     expect(within(manga).getByText('Завершено: 0 / всего: 2')).toBeTruthy()
     const anime = screen.getByRole('heading', { level: 3, name: 'Аниме' }).closest('article')!
     expect(within(anime).getByText('100%')).toBeTruthy()
-    expect(screen.getByRole('region', { name: 'Продолжить' })).toBeTruthy()
     expect(items[0].notes).toBe(item.notes)
     expect(screen.getAllByText('0 записей').length).toBe(3)
   })

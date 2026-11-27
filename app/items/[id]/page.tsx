@@ -1,5 +1,6 @@
 
 import { ui } from '../../../lib/ui-i18n'
+import { t } from '../../../lib/i18n'
 import { getRequestLocale } from '../../../lib/i18n-server'
 import type { Metadata } from 'next'
 import Image from 'next/image'
@@ -60,7 +61,7 @@ export default async function ItemDetailsPage(props: PageProps<'/items/[id]'>) {
   const safeReturnTo = getSafeReturnTo(searchParams.returnTo)
   const backParam =
     typeof searchParams.back === 'string' && searchParams.back.length > 0 ? searchParams.back : null
-  const backQuery = safeReturnTo ?? (backParam ? `/?${backParam}` : '/')
+  const backQuery = safeReturnTo ?? (backParam ? `/library?${backParam}` : '/library')
   const detailParams = new URLSearchParams()
 
   if (safeReturnTo) {
@@ -78,8 +79,9 @@ export default async function ItemDetailsPage(props: PageProps<'/items/[id]'>) {
       <div className="mb-5">
         <Link
           href={backQuery}
+          scroll={!/^\/(?:library(?:\?|$)|shelves\/)/.test(backQuery)}
           className="glass-panel-soft inline-flex min-h-11 items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-blue-400/40 hover:text-white"
-        > {ui(locale, "Back to vault")} </Link>
+        > {backQuery === '/' ? t(locale, 'nav.backHome') : ui(locale, "Back to vault")} </Link>
       </div>
 
       <section className="grid min-w-0 gap-5 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start xl:grid-cols-[280px_minmax(0,1fr)] xl:gap-6">

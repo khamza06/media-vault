@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { BarChart3, Compass, House, Settings as SettingsIcon, Sparkles } from 'lucide-react'
+import { LayoutGrid, Compass, House, Settings as SettingsIcon, Sparkles } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 
 import { dispatchOpenAddModal } from '../lib/add-modal-events'
@@ -27,8 +27,8 @@ export default function MobileTabBar({
   return (
     <nav aria-label={t('nav.mobileNavigation')} className="safe-bottom fixed inset-x-0 bottom-4 z-[100] px-4 pb-2 md:hidden">
       <div className="mx-auto grid w-full max-w-sm grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-0.5 rounded-xl vault-navigation px-1.5 py-2.5">
-        <TabLink href="/" icon={<House className="h-5 w-5" />} isActive={pathname === '/' || pathname.startsWith('/items/') || pathname.startsWith('/shelves/')} label={t('nav.library')} />
-        <TabLink href="/discover" icon={<Compass className="h-5 w-5" />} isActive={pathname === '/discover'} label={t('nav.discover')} />
+        <TabLink href="/" icon={<House className="h-5 w-5" />} isActive={pathname === '/'} label={t('nav.home')} />
+        <TabLink href="/library" icon={<LayoutGrid className="h-5 w-5" />} isActive={pathname === '/library' || pathname.startsWith('/items/') || pathname.startsWith('/shelves/')} label={t('nav.library')} />
 
         <button
           type="button"
@@ -39,12 +39,7 @@ export default function MobileTabBar({
           <Sparkles className="h-5 w-5" aria-hidden="true" />
         </button>
 
-        <TabLink
-          href="/stats"
-          icon={<BarChart3 className="h-5 w-5" />}
-          isActive={pathname === '/stats'}
-          label={t('nav.stats')}
-        />
+        <TabLink href="/discover" icon={<Compass className="h-5 w-5" />} isActive={pathname === '/discover'} label={t('nav.discover')} />
         <TabLink
           href="/settings"
           icon={<SettingsIcon className="h-5 w-5" />}

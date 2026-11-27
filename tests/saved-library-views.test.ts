@@ -14,7 +14,7 @@ describe('saved filter views', () => {
     expect(url.searchParams.get('favorites')).toBe('1')
     expect(view).not.toHaveProperty('notes')
     expect(view).not.toHaveProperty('email')
-    expect(getSavedLibraryViewHref(normalizeSavedView({ ...input, pathname: '/', filters: defaultLibraryFilters, favoritesOnly: false }, 'view-2')!)).toBe('/')
+    expect(getSavedLibraryViewHref(normalizeSavedView({ ...input, pathname: '/', filters: defaultLibraryFilters, favoritesOnly: false }, 'view-2')!)).toBe('/library')
   })
   it.each(['https://example.com', '//example.com', '/u/someone', '/login', '/shelves/not-a-shelf', '/shelves/anime?q=bad', '/\\evil'])('rejects non-Library/unsafe saved path %s', (pathname) => {
     expect(normalizeSavedView({ ...input, pathname }, 'view-1')).toBeNull()

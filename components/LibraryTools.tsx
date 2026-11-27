@@ -15,21 +15,23 @@ import { useLocale } from './LocaleProvider'
 import CoverPlaceholder from './CoverPlaceholder'
 import LibraryViewControls from './LibraryViewControls'
 import { useVaultPreferences } from './VaultPreferencesProvider'
+import { rememberLibraryReturnScroll } from './useLibraryReturnScroll'
 import { useToast } from './ToastProvider'
 
 const buttonClass = 'min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-semibold text-blue-200 transition hover:border-blue-400/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400 disabled:opacity-50'
 
-export default function LibraryTools({ filters, favoritesOnly = false, items, returnTo, selectionActive = false }: {
+export default function LibraryTools({ filters, favoritesOnly = false, items, returnTo, selectionActive = false, indexLayout = false }: {
   filters: LibraryFilters
   favoritesOnly?: boolean
   items: MediaItem[]
   returnTo: string
   selectionActive?: boolean
+  indexLayout?: boolean
 }) {
   return (
     <div className="min-w-0 space-y-3">
       <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <LibraryViewControls />
+        <LibraryViewControls indexLayout={indexLayout} />
         {!selectionActive ? <PlanningPicker key={returnTo} items={items} returnTo={returnTo} /> : null}
       </div>
       <SavedViews filters={filters} favoritesOnly={favoritesOnly} pathname={returnTo.split('?')[0]} />
@@ -112,7 +114,7 @@ function PlanningPreview({ item, returnTo, count, onClose, onPick }: { item: Med
           <p className="mt-2 text-xs leading-5 text-slate-500">{t(count === 1 ? 'picker.countOne' : 'picker.countMany', { count })}</p></div>
       </div>
       <div className="mt-5 grid gap-2 sm:grid-cols-2">
-        <Link href={{ pathname: `/items/${item.id}`, query: { returnTo } }} className={`${buttonClass} flex items-center justify-center bg-blue-500/10`}>{t('picker.open')}</Link>
+        <Link href={{ pathname: `/items/${item.id}`, query: { returnTo } }} onNavigate={() => rememberLibraryReturnScroll(returnTo)} className={`${buttonClass} flex items-center justify-center bg-blue-500/10`}>{t('picker.open')}</Link>
         <button type="button" disabled={count < 2} onClick={onPick} className={buttonClass}>{t('picker.another')}</button>
         <button type="button" onClick={() => ref.current?.close()} className={`${buttonClass} sm:col-span-2`}>{t('picker.close')}</button>
       </div>

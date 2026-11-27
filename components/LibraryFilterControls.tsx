@@ -1,7 +1,7 @@
 'use client'
 
 import { ChevronDown, Filter, X } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import {
   defaultLibraryFilters,
@@ -18,6 +18,7 @@ import AppSelect from './ui/AppSelect'
 
 type LibraryFilterControlsProps = {
   actions?: ReactNode
+  indexLayout?: boolean
   filters: LibraryFilters
   onChange: (filters: LibraryFilters) => void
   showSourceFilter: boolean
@@ -32,6 +33,7 @@ const controlClassName =
 export default function LibraryFilterControls({
   actions,
   filters,
+  indexLayout = false,
   onChange,
   showSourceFilter,
   showTypeFilter = true,
@@ -42,8 +44,18 @@ export default function LibraryFilterControls({
   const options = getLibraryDisplayOptions(locale)
   const hasActiveFilters = hasActiveLibraryFilters(filters)
   const advancedId = useId()
+  const searchInput = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const input = searchInput.current
+    if (!indexLayout || !input) return
+    // Keep typing independent from delayed URL renders, but reflect external filter changes.
+    const currentQuery = new URLSearchParams(window.location.search).get('q') ?? ''
+    if (currentQuery === filters.query && input.value.trim() !== currentQuery) {
+      input.value = currentQuery
+    }
+  }, [filters.query, indexLayout])
   const [showAdvanced, setShowAdvanced] = useState(
-    filters.cover !== 'all' || filters.rating !== 'all' || filters.source !== 'all' || filters.sort !== defaultLibraryFilters.sort
+    filters.cover !== 'all' || filters.rating !== 'all' || filters.source !== 'all' || (!indexLayout && filters.sort !== defaultLibraryFilters.sort)
   )
   const activeChips = [
     { key: 'query' as const, label: filters.query.trim() ? t('library.searchChip', { query: filters.query }) : null },
@@ -70,20 +82,36 @@ export default function LibraryFilterControls({
   }
 
   function clearFilters() {
+    if (indexLayout && searchInput.current) searchInput.current.value = ''
     onChange(defaultLibraryFilters)
   }
 
+  const sortControl = (
+    <label className="min-w-0 space-y-2">
+      <span className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">
+        {t('library.sort')}
+      </span>
+      <AppSelect
+        ariaLabel={t('library.sortFilter')}
+        value={filters.sort}
+        onValueChange={(value) => updateFilters({ sort: value as LibrarySortMode })}
+        options={options.sort}
+        className={controlClassName}
+      />
+    </label>
+  )
+
   return (
-    <section className="min-w-0 rounded-xl border border-slate-800 bg-slate-900 p-4">
-      <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-100">
+    <section aria-label={t('library.filters')} className="min-w-0 rounded-xl border border-slate-800 bg-slate-900 p-4">
+      <div className={indexLayout ? "flex min-w-0 flex-wrap items-center justify-end gap-2" : "flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"}>
+        <div className={indexLayout ? "sr-only" : "flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-100"}>
           <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-700 bg-slate-950 text-blue-200">
             <Filter className="h-4 w-4" />
           </span>
           <span>{t('library.filters')}</span>
         </div>
         <div className="flex min-w-0 flex-col gap-2 text-sm text-slate-400 sm:flex-row sm:items-center">
-          <span>
+          <span aria-live="polite">
             {t('library.showing', { filtered: visibleCount, total: totalCount })}
           </span>
           {hasActiveFilters ? (
@@ -99,14 +127,16 @@ export default function LibraryFilterControls({
         </div>
       </div>
 
-      <div className={`mt-4 grid min-w-0 grid-cols-2 gap-3 ${showTypeFilter ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
-        <label className="col-span-2 min-w-0 space-y-2">
+      <div className={`mt-4 grid min-w-0 grid-cols-2 gap-3 ${indexLayout ? "phase-one-filter-grid" : ""} ${showTypeFilter ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
+        <label className={`${indexLayout ? "" : "col-span-2"} min-w-0 space-y-2`}>
           <span className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">
             {t('library.search')}
           </span>
           <input
             type="search"
-            value={filters.query}
+            key={indexLayout ? 'index-search' : 'shelf-search'}
+            ref={searchInput}
+            {...(indexLayout ? { defaultValue: filters.query } : { value: filters.query })}
             onChange={(event) => updateFilters({ query: event.target.value })}
             placeholder={t('library.searchFields')}
             className={controlClassName}
@@ -139,6 +169,7 @@ export default function LibraryFilterControls({
           />
         </label>
 
+        {indexLayout && sortControl}
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -198,18 +229,7 @@ export default function LibraryFilterControls({
           />
         </label>
 
-        <label className="min-w-0 space-y-2">
-          <span className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">
-            {t('library.sort')}
-          </span>
-          <AppSelect
-            ariaLabel={t('library.sortFilter')}
-            value={filters.sort}
-            onValueChange={(value) => updateFilters({ sort: value as LibrarySortMode })}
-            options={options.sort}
-            className={controlClassName}
-          />
-        </label>
+        {!indexLayout && sortControl}
         </div>
       </div>
 

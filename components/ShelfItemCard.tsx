@@ -3,6 +3,7 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { Check, LoaderCircle } from 'lucide-react'
+import { useState } from 'react'
 
 import { getGenreBadgeClass } from '../lib/genres'
 import type { MediaItem } from '../lib/media'
@@ -14,13 +15,15 @@ import { formatLocalizedProgress } from '../lib/media-form-labels'
 import { useLocale } from './LocaleProvider'
 import AddToListButton, { type AddToListOption } from './lists/AddToListButton'
 import CoverPlaceholder from './CoverPlaceholder'
+import ProgressIndicator from './ProgressIndicator'
+import { rememberLibraryReturnScroll } from './useLibraryReturnScroll'
 
 type ShelfItemCardProps = {
   accentHandler?: (imageUrl: string | null) => void
   isSelected?: boolean
   isSelectionMode?: boolean
   item: MediaItem
-  layout?: 'grid' | 'rail' | 'row'
+  layout?: 'grid' | 'rail' | 'row' | 'landscape'
   density?: 'comfortable' | 'compact'
   listOptions?: AddToListOption[]
   onIncrement: (item: MediaItem) => void
@@ -46,13 +49,16 @@ export default function ShelfItemCard({
 }: ShelfItemCardProps) {
   const { locale, t } = useLocale()
   const selectionLabel = t(isSelected ? 'card.deselect' : 'card.select', { title: item.title })
-  const placeholder = <CoverPlaceholder title={item.title} type={item.type} typeLabel={translateType(locale, item.type)} ariaLabel={t('card.coverPlaceholder', { title: item.title })} />
+  const placeholder = <CoverPlaceholder title={item.title} type={item.type} typeLabel={translateType(locale, item.type)} ariaLabel={t('card.coverPlaceholder', { title: item.title })} compact={layout === 'row'} />
   const href = returnTo
     ? { pathname: `/items/${item.id}`, query: { returnTo } }
     : { pathname: `/items/${item.id}` }
 
+  const rememberPosition = returnTo ? () => rememberLibraryReturnScroll(returnTo) : undefined
+  const cover = <CardCover key={item.imageUrl} imageUrl={item.imageUrl} fallback={placeholder} sizes={layout === 'row' ? '48px' : '(max-width: 640px) 50vw, 300px'} />
+
   const actions = !isSelectionMode ? (
-    <div className="mt-auto grid grid-cols-2 gap-2 pt-3">
+    <div className="vault-card-actions mt-auto grid grid-cols-2 gap-2 pt-3">
       <button
         type="button"
         aria-label={t('card.increase', { title: item.title })}
@@ -71,26 +77,28 @@ export default function ShelfItemCard({
 
   if (layout === 'row') {
     return (
-      <article className={`grid min-w-0 gap-x-4 gap-y-1 rounded-xl border bg-slate-900/80 p-3 sm:grid-cols-[minmax(0,1fr)_160px] sm:items-center ${isSelected ? 'border-blue-400/70' : 'border-slate-800'}`}>
-        <Link href={href} role={isSelectionMode ? 'button' : undefined}
+      <article className={`vault-media-row ${isSelected ? 'is-selected' : ''}`}>
+        <Link href={href} onNavigate={rememberPosition} role={isSelectionMode ? 'button' : undefined}
           aria-pressed={isSelectionMode ? isSelected : undefined}
           aria-label={isSelectionMode ? selectionLabel : undefined}
           onClick={(event) => {
             if (isSelectionMode) { event.preventDefault(); onToggleSelection?.(item) }
           }}
-          className="flex min-w-0 items-center gap-3 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400">
-          <div className="relative aspect-[2/3] w-14 shrink-0 overflow-hidden rounded-xl bg-slate-950">
-            {item.imageUrl ? <Image src={item.imageUrl} alt="" fill sizes="56px" className="object-cover" />
-              : placeholder}
+          className="vault-media-row-link rounded-xl">
+          <div className="vault-row-cover relative aspect-[2/3] shrink-0 overflow-hidden bg-slate-950">
+            {cover}
             {isSelectionMode ? <span className="absolute inset-0 flex items-center justify-center bg-slate-950/65">
               {isSelected ? <Check aria-hidden="true" className="h-6 w-6 text-blue-200" /> : null}
             </span> : null}
           </div>
-          <div className="min-w-0 flex-1 space-y-1">
-            <h3 className="line-clamp-2 text-sm font-bold text-slate-100">{item.title}</h3>
-            <p className="text-xs text-slate-400">{translateType(locale, item.type)} / {translateStatus(locale, item.status)}</p>
+          <div className="min-w-0 space-y-1">
+            <h3 className="vault-card-title line-clamp-2">{item.title}</h3>
+            <p className="text-xs text-slate-400">{translateType(locale, item.type)}</p>
+          </div>
+          <span className="vault-row-status">{translateStatus(locale, item.status)}</span>
+          <div className="min-w-0 space-y-1">
+            <ProgressIndicator item={item} />
             <p className="text-xs text-slate-300">{formatLocalizedProgress(locale, item)}{item.rating ? ` / ${t('card.personalRating', { rating: item.rating })}` : ''}</p>
-            <ItemProgressBar item={item} />
           </div>
         </Link>
         {actions}
@@ -100,13 +108,14 @@ export default function ShelfItemCard({
 
   return (
     <article
-      className={`group flex min-w-0 shrink-0 flex-col ${layout === 'rail' ? density === 'compact' ? 'w-36 sm:w-40' : 'w-[10.5rem] sm:w-[11.5rem]' : 'w-full'}`}
+      className={`vault-media-card group flex min-w-0 shrink-0 flex-col ${layout === 'rail' ? density === 'compact' ? 'w-36 sm:w-40' : 'w-[10.5rem] sm:w-[11.5rem]' : 'w-full'}`}
       onMouseEnter={() => accentHandler?.(item.imageUrl)}
       onMouseLeave={() => accentHandler?.(null)}
       onTouchStart={() => accentHandler?.(item.imageUrl)}
     >
       <Link
         href={href}
+        onNavigate={rememberPosition}
         onClick={(event) => {
           if (!isSelectionMode) {
             return
@@ -123,7 +132,7 @@ export default function ShelfItemCard({
         className="block rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
       >
         <div
-          className="glass-panel-soft vault-shelf-cover relative aspect-[2/3] overflow-hidden rounded-xl transition-colors duration-300"
+          className={`glass-panel-soft vault-shelf-cover relative overflow-hidden rounded-lg transition-colors ${layout === "landscape" ? "aspect-[16/10]" : "aspect-[2/3]"}`}
         >
           <div className="absolute inset-0 z-10 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent opacity-90" />
           <div className="absolute inset-0 z-10 vault-cover-highlight opacity-0 transition duration-300 group-hover:opacity-100" />
@@ -139,17 +148,7 @@ export default function ShelfItemCard({
             </span>
           ) : null}
 
-          {item.imageUrl ? (
-            <Image
-              src={item.imageUrl}
-              alt={item.title}
-              fill
-              sizes="(max-width: 640px) 50vw, 188px"
-              className="object-cover transition-transform duration-300 group-hover:scale-105"
-            />
-          ) : (
-            placeholder
-          )}
+          {cover}
 
           <div className="absolute bottom-2 left-2 z-20 flex gap-2">
             <span className="rounded-xl bg-slate-900/90 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-white backdrop-blur-sm">
@@ -159,13 +158,13 @@ export default function ShelfItemCard({
         </div>
 
         <h3
-          className="mt-3 line-clamp-2 min-h-11 text-sm font-bold leading-[1.4] tracking-tight text-slate-50 transition-colors group-hover:text-blue-300"
+          className="vault-card-title mt-2 line-clamp-2 group-hover:text-blue-300"
           title={item.title}
         >
           {item.title}
         </h3>
         <p className="mt-1 text-sm text-slate-400">{renderMetaLine(item, locale)}</p>
-        <ItemProgressBar item={item} />
+        <ProgressIndicator item={item} />
         {item.externalRatingLabel && typeof item.externalRatingValue === 'number' ? (
           <p className="mt-1 text-xs font-medium text-blue-200">
             {formatExternalRating(item.externalRatingLabel, item.externalRatingValue)}
@@ -196,18 +195,10 @@ export default function ShelfItemCard({
   )
 }
 
-function ItemProgressBar({ item }: { item: MediaItem }) {
-  const { t, locale } = useLocale()
-  if (item.totalProgress === null || !Number.isFinite(item.totalProgress) || item.totalProgress <= 0) return null
-  const progress = Math.max(0, Math.min(Number.isFinite(item.progress) ? item.progress : 0, item.totalProgress))
-  return (
-    <div role="progressbar" aria-label={t('card.progress', { title: item.title })} aria-valuemin={0}
-      aria-valuemax={item.totalProgress} aria-valuenow={progress}
-      aria-valuetext={formatLocalizedProgress(locale, { ...item, progress })}
-      className="mt-2 h-1 overflow-hidden rounded-xl bg-slate-800">
-      <div className="h-full rounded-xl bg-blue-400/80" style={{ width: `${progress / item.totalProgress * 100}%` }} />
-    </div>
-  )
+function CardCover({ imageUrl, fallback, sizes }: { imageUrl: string | null; fallback: React.ReactNode; sizes: string }) {
+  const [failed, setFailed] = useState(false)
+  if (!imageUrl || failed) return fallback
+  return <Image src={imageUrl} alt="" fill sizes={sizes} className="object-cover" onError={() => setFailed(true)} />
 }
 
 function renderMetaLine(item: MediaItem, locale: Locale) {

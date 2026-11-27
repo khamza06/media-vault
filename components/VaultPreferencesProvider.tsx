@@ -5,7 +5,7 @@ import { useLocale } from './LocaleProvider'
 
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
 
-import { parseVaultPreferences, vaultPreferencesKey, type VaultViewMode, type VaultPreferences } from '../lib/vault-preferences'
+import { readVaultPreferences, vaultPreferencesKey, type VaultViewMode, type VaultPreferences } from '../lib/vault-preferences'
 import { normalizeSavedView, type SavedLibraryViewInput } from '../lib/saved-library-views'
 
 type SaveViewResult = { success: boolean; error: string | null; persistent: boolean }
@@ -20,7 +20,7 @@ function createStore(userId: string | null, locale: import('../lib/i18n').Locale
     if (!key || memoryOnly || typeof window === 'undefined') return fallback
     try { return window.localStorage.getItem(key) ?? fallback } catch { return fallback }
   }
-  function write(value: VaultPreferences) {
+  function write(value: Omit<VaultPreferences, 'view'> & { view?: VaultViewMode }) {
     fallback = JSON.stringify(value)
     if (key) {
       try { window.localStorage.setItem(key, fallback); memoryOnly = false } catch { memoryOnly = true }
@@ -47,11 +47,11 @@ function createStore(userId: string | null, locale: import('../lib/i18n').Locale
       }
     },
     setView(view: VaultViewMode) {
-      write({ ...parseVaultPreferences(getSnapshot()), view })
+      write({ ...readVaultPreferences(getSnapshot()), view })
     },
     saveView(input: SavedLibraryViewInput): SaveViewResult {
       if (!key) return { success: false, error: ui(locale, "Sign in to save a view for your account."), persistent: false }
-      const current = parseVaultPreferences(getSnapshot())
+      const current = readVaultPreferences(getSnapshot())
       let fallbackId = 0
       const prefix = `view-${Date.now().toString(36)}`
       while (current.savedViews.some((view) => view.id === `${prefix}-${fallbackId}`)) fallbackId += 1
@@ -65,19 +65,20 @@ function createStore(userId: string | null, locale: import('../lib/i18n').Locale
       return { success: true, error: null, persistent: write({ ...current, savedViews: [...current.savedViews, next] }) }
     },
     removeSavedView(id: string) {
-      const current = parseVaultPreferences(getSnapshot())
+      const current = readVaultPreferences(getSnapshot())
       write({ ...current, savedViews: current.savedViews.filter((view) => view.id !== id) })
     },
   }
 }
 
 const PreferencesContext = createContext<VaultPreferences & {
+  libraryView: VaultViewMode
   setView: (view: VaultViewMode) => void
   canSave: boolean
   saveView: (input: SavedLibraryViewInput) => SaveViewResult
   removeSavedView: (id: string) => void
 }>({
-  view: 'comfortable', savedViews: [], canSave: false, setView: () => {}, removeSavedView: () => {},
+  view: 'comfortable', libraryView: 'table', savedViews: [], canSave: false, setView: () => {}, removeSavedView: () => {},
   saveView: () => ({ success: false, persistent: false, error: 'Sign in to save views.' }),
 })
 
@@ -89,9 +90,9 @@ export default function VaultPreferencesProvider({ userId, children }: {
 
   const store = useMemo(() => createStore(userId, locale), [userId, locale])
   const raw = useSyncExternalStore(store.subscribe, store.getSnapshot, () => '')
-  const preferences = useMemo(() => parseVaultPreferences(raw), [raw])
+  const preferences = useMemo(() => readVaultPreferences(raw), [raw])
   return (
-    <PreferencesContext.Provider value={{ ...preferences, setView: store.setView, canSave: Boolean(userId), saveView: store.saveView, removeSavedView: store.removeSavedView }}>
+    <PreferencesContext.Provider value={{ ...preferences, view: preferences.view ?? 'comfortable', libraryView: preferences.view ?? 'table', setView: store.setView, canSave: Boolean(userId), saveView: store.saveView, removeSavedView: store.removeSavedView }}>
       {children}
     </PreferencesContext.Provider>
   )

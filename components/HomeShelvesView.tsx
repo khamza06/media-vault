@@ -2,12 +2,12 @@
 
 import Link from 'next/link'
 import { BookOpen, Clapperboard, Library, MonitorPlay, Sparkles, Tv } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { usePathname, useSearchParams } from 'next/navigation'
 
 import { useProgressUpdates } from './useProgressUpdates'
 import { useBulkDeleteRequest } from './useBulkDeleteRequest'
-import { isInProgressItem } from '../lib/continue-items'
+import { dispatchOpenAddModal } from '../lib/add-modal-events'
 import type { DiscoverRecommendation } from '../lib/home-signals'
 import {
   defaultLibraryFilters,
@@ -35,6 +35,7 @@ import type { AddToListOption } from './lists/AddToListButton'
 import ShelfItemCard from './ShelfItemCard'
 import LibraryTools from './LibraryTools'
 import RecentProgressActivity from './RecentProgressActivity'
+import { useLibraryReturnScroll } from './useLibraryReturnScroll'
 import { useVaultPreferences } from './VaultPreferencesProvider'
 
 const shelfIcons = {
@@ -48,24 +49,25 @@ const shelfIcons = {
 const DISMISSED_DISCOVER_RECOMMENDATIONS_KEY = 'media-vault-dismissed-ai-discover'
 
 export default function HomeShelvesView({
+  screen = 'library',
   items,
   listOptions,
   onboardingState,
   recommendations,
 }: {
+  screen?: 'home' | 'library'
   items: MediaItem[]
   listOptions: AddToListOption[]
   onboardingState: SetupChecklistState
   recommendations: DiscoverRecommendation[]
 }) {
   const { locale, t } = useLocale()
-  const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
-  const { view } = useVaultPreferences()
+  const { libraryView: displayView } = useVaultPreferences()
+  const isHome = screen === 'home'
   const [liveItems, setLiveItems] = useState(items)
   const { busyIds, errorIds, handleIncrement } = useProgressUpdates(setLiveItems)
-  const [activeAccent, setActiveAccent] = useState<string | null>(null)
   const [selectionMode, setSelectionMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false)
@@ -79,11 +81,11 @@ export default function HomeShelvesView({
   const [dismissedRecommendations, setDismissedRecommendations] = useState<Set<string>>(
     () => new Set()
   )
-  const accentCacheRef = useRef(new Map<string, string>())
   const filters = useMemo(() => getLibraryFiltersFromSearchParams(searchParams), [searchParams])
   const selectionFilterKey = JSON.stringify(filters)
   const currentQuery = searchParams.toString()
   const currentReturnTo = currentQuery ? `${pathname}?${currentQuery}` : pathname
+  useLibraryReturnScroll(currentReturnTo)
 
   useEffect(() => {
     setLiveItems(items)
@@ -115,9 +117,10 @@ export default function HomeShelvesView({
       )
       const query = params.toString()
 
-      router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false })
+      // Every filter applies to the already-loaded owner collection.
+      window.history.replaceState(null, '', query ? `${pathname}?${query}` : pathname)
     },
-    [pathname, router, searchParams, showSourceFilter]
+    [pathname, searchParams, showSourceFilter]
   )
 
   useEffect(() => {
@@ -130,21 +133,7 @@ export default function HomeShelvesView({
     if (selectionMode) {
       setSelectedIds(new Set())
     }
-  }, [selectionFilterKey, selectionMode, view])
-
-  useEffect(() => {
-    const root = document.documentElement
-
-    if (activeAccent) {
-      root.style.setProperty('--vault-accent-rgb', activeAccent)
-    } else {
-      root.style.removeProperty('--vault-accent-rgb')
-    }
-
-    return () => {
-      root.style.removeProperty('--vault-accent-rgb')
-    }
-  }, [activeAccent])
+  }, [selectionFilterKey, selectionMode, displayView])
 
   const filteredItems = useMemo(
     () => filterAndSortMediaItems(liveItems, filters, { enableSourceFilter: showSourceFilter }),
@@ -153,8 +142,6 @@ export default function HomeShelvesView({
 
   const totalCount = liveItems.length
   const visibleCount = filteredItems.length
-  const completedCount = filteredItems.filter(isCompletedItem).length
-  const inProgressCount = filteredItems.filter(isInProgressItem).length
 
   const completedUniverse = useMemo(() => {
     const groups = [
@@ -185,7 +172,6 @@ export default function HomeShelvesView({
 
         return {
           ...shelf,
-          items: shelfItems.slice(0, 6),
           totalCount: shelfItems.length,
           updatedAt: shelfUpdatedAt,
         }
@@ -193,10 +179,6 @@ export default function HomeShelvesView({
       .sort((left, right) => right.updatedAt - left.updatedAt)
   }, [filteredItems])
 
-  const visibleShelfItems = useMemo(
-    () => view === 'table' ? filteredItems : sortedShelves.flatMap((shelf) => shelf.items),
-    [sortedShelves, filteredItems, view]
-  )
   const ownedRecommendationItems = useMemo(() => {
     const byTitleAndType = new Map<string, MediaItem>()
     const byExternalId = new Map<string, MediaItem>()
@@ -218,32 +200,6 @@ export default function HomeShelvesView({
       ),
     [dismissedRecommendations, recommendations]
   )
-
-  async function resolveAccent(imageUrl: string | null) {
-    if (!imageUrl) {
-      setActiveAccent(null)
-      return
-    }
-
-    const cached = accentCacheRef.current.get(imageUrl)
-    if (cached) {
-      setActiveAccent(cached)
-      return
-    }
-
-    try {
-      const accent = await extractCoverAccent(imageUrl)
-
-      if (!accent) {
-        return
-      }
-
-      accentCacheRef.current.set(imageUrl, accent)
-      setActiveAccent(accent)
-    } catch {
-      setActiveAccent(null)
-    }
-  }
 
   function toggleSelection(item: MediaItem) {
     setSelectedIds((current) => {
@@ -313,216 +269,179 @@ export default function HomeShelvesView({
             setBulkDeleteError(null)
             setIsBulkDeleteOpen(true)
           }}
-          onSelectAllVisible={() => setSelectedIds(new Set(visibleShelfItems.map((item) => item.id)))}
+          onSelectAllVisible={() => setSelectedIds(new Set(filteredItems.map((item) => item.id)))}
           onStartSelection={() => {
             setBulkDeleteError(null)
             setSelectionMode(true)
           }}
           selectedCount={selectedIds.size}
-          visibleCount={visibleShelfItems.length}
+          visibleCount={visibleCount}
     />
   )
 
+  const shelfLinks = sortedShelves.map((shelf) => {
+    const Icon = shelfIcons[shelf.key]
+    return <Link key={shelf.key} href={getShelfHref(shelf.slug, currentQuery)}>
+      <Icon aria-hidden="true" className="h-5 w-5 shrink-0" />
+      <span>{getShelfDisplay(locale, shelf.key).label}</span>
+      <span className="ml-auto text-sm text-slate-400">{shelf.totalCount}</span>
+    </Link>
+  })
+
   return (
-    <div className="min-w-0 space-y-8">
-      <section className="min-w-0 space-y-4">
-        <div className="grid min-w-0 grid-cols-3 gap-2 sm:gap-4">
-          <InsightCard label={t(hasActiveLibraryFilters(filters, { includeSort: false }) ? 'library.matchingItems' : 'library.totalItems')} value={String(visibleCount)} />
-          <InsightCard label={t('library.inProgress')} value={String(inProgressCount)} />
-          <InsightCard label={t('library.completed')} value={String(completedCount)} />
-        </div>
+    <div className={isHome ? 'min-w-0' : 'phase-one-index'}>
+      {!isHome && <nav className="phase-one-index-nav" aria-labelledby="index-shelves">
+        <h2 id="index-shelves">{t('library.shelves')}</h2>
+        <div className="phase-one-shelf-links">{shelfLinks}</div>
+      </nav>}
+      <div className={isHome ? 'min-w-0 space-y-8' : 'min-w-0 space-y-4'}>
+        {isHome && totalCount > 0 ? <ContinueShelf
+          items={filteredItems} listOptions={listOptions} busyIds={busyIds} errorIds={errorIds}
+          onIncrement={handleIncrement} returnTo={currentReturnTo}
+        /> : null}
 
-        <LibraryFilterControls
-          actions={!selectionMode ? selectionToolbar : null}
-          filters={filters}
-          onChange={updateFilterUrl}
-          showSourceFilter={showSourceFilter}
-          totalCount={totalCount}
-          visibleCount={visibleCount}
-        />
+        {isHome ? (
+          <section aria-labelledby="phase-one-shelves" className="min-w-0">
+            <div className="phase-one-section-heading">
+              <h2 id="phase-one-shelves">{t('library.shelves')}</h2>
+              <Link href="/library" className="phase-one-text-link">{t('nav.library')} <span aria-hidden="true">→</span></Link>
+            </div>
+            {totalCount > 0 ? <div className="phase-one-shelf-links">
+              {shelfLinks}
+            </div> : <section className="phase-one-empty">
+              <p>{t('library.noItemsYet')}</p>
+              <button type="button" onClick={() => dispatchOpenAddModal()} className="phase-one-primary">{t('common.addNew')}</button>
+            </section>}
+          </section>
+        ) : <section className="min-w-0 space-y-4">
+          <LibraryFilterControls
+            actions={!selectionMode ? selectionToolbar : null}
+            filters={filters}
+            onChange={updateFilterUrl}
+            showSourceFilter={showSourceFilter}
+            indexLayout
+            totalCount={totalCount}
+            visibleCount={visibleCount}
+          />
 
-        {selectionMode ? selectionToolbar : null}
-        {selectionMode ? <BulkItemActions items={liveItems.filter((item) => selectedIds.has(item.id))}
-          lists={listOptions} onDone={cancelSelectionMode}
-          onUpdated={(change, ids) => setLiveItems((current) => applyBulkItemChange(current, change, ids))} /> : null}
-        <LibraryTools filters={filters} items={filteredItems} returnTo={currentReturnTo} selectionActive={selectionMode} />
-      </section>
+          {selectionMode ? selectionToolbar : null}
+          {selectionMode ? <BulkItemActions items={liveItems.filter((item) => selectedIds.has(item.id))}
+            lists={listOptions} onDone={cancelSelectionMode}
+            onUpdated={(change, ids) => setLiveItems((current) => applyBulkItemChange(current, change, ids))} /> : null}
+          <LibraryTools indexLayout filters={filters} items={filteredItems} returnTo={currentReturnTo} selectionActive={selectionMode} />
+        </section>}
 
-      {totalCount === 0 ? (
-        <SetupChecklist state={onboardingState} variant="empty" />
-      ) : visibleCount === 0 ? (
-        <section className="glass-panel-soft flex min-h-[260px] flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-white/10 px-6 text-center">
-          <Sparkles className="h-8 w-8 text-slate-500" />
-          <div>
-            <h3 className="text-xl font-semibold text-white">{t('library.noMatches')}</h3>
-            <p className="mt-2 max-w-md text-sm text-slate-400">
-              {t('library.tryFilters')}
-            </p>
-          </div>
-          {hasActiveLibraryFilters(filters) ? (
-            <button
-              type="button"
-              onClick={() => updateFilterUrl(defaultLibraryFilters)}
-              className="min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-semibold text-slate-100 transition hover:border-blue-400/40"
-            >
-              {t('library.clearFilters')}
-            </button>
-          ) : null}
-        </section>
-      ) : (
-        <>
-          {totalCount < 3 ? (
-            <SetupChecklist state={onboardingState} variant="compact" />
-          ) : null}
-
-          {view !== 'table' ? <ContinueShelf
-            items={filteredItems}
-            listOptions={listOptions}
-            busyIds={busyIds}
-            errorIds={errorIds}
-            isSelectionMode={selectionMode}
-            onIncrement={handleIncrement}
-            accentHandler={resolveAccent}
-            returnTo={currentReturnTo}
-            density={view === 'compact' ? 'compact' : 'comfortable'}
-          /> : null}
-
-          {!selectionMode && <RecentProgressActivity />}
-
-          {view === 'table' ? (
-            <section aria-label={t('library.itemsRegion')} className={getMediaCardGridClassName(view)}>
-              {filteredItems.map((item) => (
-                <ShelfItemCard key={item.id} item={item} layout="row" listOptions={listOptions}
-                  onIncrement={handleIncrement} progressBusy={Boolean(busyIds[item.id])} progressError={Boolean(errorIds[item.id])}
-                  isSelected={selectedIds.has(item.id)} isSelectionMode={selectionMode}
-                  onToggleSelection={toggleSelection} returnTo={currentReturnTo} />
-              ))}
-            </section>
-          ) : sortedShelves.map((shelf) => {
-            const ShelfIcon = shelfIcons[shelf.key]
-
-            return (
-              <section key={shelf.key} className="min-w-0 space-y-4">
-                <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-500/12 text-blue-200">
-                      <ShelfIcon className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <h2 className="text-lg font-bold tracking-tight text-white sm:text-2xl">{getShelfDisplay(locale, shelf.key).label}</h2>
-                      <p className="text-sm text-slate-400">{getShelfDisplay(locale, shelf.key).description}</p>
-                    </div>
-                  </div>
-                  <Link
-                    href={getShelfHref(shelf.slug, currentQuery)}
-                    className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-blue-400/30 hover:text-white sm:shrink-0"
-                  >
-                    {t('library.seeAll')}
-                  </Link>
-                </div>
-
-                <div className="scrollbar-hide flex gap-3 overflow-x-auto pb-2 md:gap-4">
-                  {shelf.items.length > 0 ? (
-                    shelf.items.map((item) => (
-                      <ShelfItemCard
-                        key={item.id}
-                        accentHandler={resolveAccent}
-                        isSelected={selectedIds.has(item.id)}
-                        isSelectionMode={selectionMode}
-                        item={item}
-                        layout="rail"
-                        density={view === 'compact' ? 'compact' : 'comfortable'}
-                        listOptions={listOptions}
-                        onIncrement={handleIncrement}
-                        onToggleSelection={toggleSelection}
-                        progressBusy={Boolean(busyIds[item.id])} progressError={Boolean(errorIds[item.id])}
-                        returnTo={currentReturnTo}
-                      />
-                    ))
-                  ) : (
-                    <article className="glass-panel-soft flex min-h-[220px] min-w-[260px] items-center justify-center rounded-xl border border-dashed border-white/10 px-6 text-center text-sm text-slate-400">
-                      {hasActiveLibraryFilters(filters, { includeSort: false })
-                        ? t('library.shelfEmptyFiltered')
-                        : t('library.shelfEmpty')}
-                    </article>
-                  )}
-                </div>
-              </section>
-            )
-          })}
-        </>
-      )}
-
-      <details className="min-w-0 rounded-xl border border-slate-800 bg-slate-900 p-4">
-        <summary className="cursor-pointer rounded-xl text-sm font-semibold text-slate-100 focus-visible:outline-2 focus-visible:outline-blue-400">
-          {t('library.completionByType')}
-        </summary>
-        <p className="mt-3 text-sm text-slate-400">{t('library.completionHint')}</p>
-        <div className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
-          {completedUniverse.map((group) => (
-            <article key={group.label} className="min-w-0 rounded-xl border border-slate-800 bg-slate-950 p-4">
-              <h3 className="text-sm font-semibold text-slate-100">{getShelfDisplay(locale, group.label).label}</h3>
-              <p className="vault-metric mt-3 text-2xl font-bold text-white">
-                {group.completionRate === null ? t('library.zeroItems') : `${group.completionRate}%`}
-              </p>
-              <p className="mt-2 text-sm text-slate-400">
-                {group.total > 0 ? t('library.completedTotal', { completed: group.completed, total: group.total }) : t('library.noItemsYet')}
-              </p>
-            </article>
-          ))}
-        </div>
-      </details>
-
-      <section className="min-w-0 space-y-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-500/15 text-violet-200">
-            <Sparkles className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-lg font-bold tracking-tight text-white sm:text-2xl">{t('library.recommended')}</h2>
-            <p className="text-sm text-slate-400">
-              {t('library.recommendationHint')}
-            </p>
-          </div>
-        </div>
-
-        {visibleRecommendations.length > 0 ? (
-          <RecommendationCarousel itemCount={visibleRecommendations.length}>
-            {visibleRecommendations.map((recommendation) => (
-              <DiscoverRecommendationCard
-                key={`${recommendation.provider}-${recommendation.title}`}
-                listOptions={listOptions}
-                onDismiss={dismissRecommendation}
-                ownedItem={getOwnedRecommendationItem(recommendation)}
-                recommendation={recommendation}
-              />
-            ))}
-          </RecommendationCarousel>
-        ) : (
-          <section className="glass-panel-soft flex min-h-[180px] flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-white/10 px-6 text-center">
+        {!isHome && (totalCount === 0 ? (
+          <SetupChecklist state={onboardingState} variant="empty" />
+        ) : visibleCount === 0 ? (
+          <section className="glass-panel-soft flex min-h-[260px] flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-white/10 px-6 text-center">
             <Sparkles className="h-8 w-8 text-slate-500" />
             <div>
-              <h3 className="text-xl font-semibold text-white">{t('library.noRecommendations')}</h3>
+              <h3 className="text-xl font-semibold text-white">{t('library.noMatches')}</h3>
               <p className="mt-2 max-w-md text-sm text-slate-400">
-                {t('library.noRecommendationsHint')}
+                {t('library.tryFilters')}
               </p>
             </div>
+            {hasActiveLibraryFilters(filters) ? (
+              <button
+                type="button"
+                onClick={() => updateFilterUrl(defaultLibraryFilters)}
+                className="min-h-11 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-semibold text-slate-100 transition hover:border-blue-400/40"
+              >
+                {t('library.clearFilters')}
+              </button>
+            ) : null}
           </section>
-        )}
-      </section>
+        ) : (
+          <>
+            {totalCount < 3 ? (
+              <SetupChecklist state={onboardingState} variant="compact" />
+            ) : null}
+            <section aria-label={t('library.itemsRegion')} className={displayView === 'table' ? 'phase-one-index-rows' : getMediaCardGridClassName(displayView)}>
+                {filteredItems.map((item) => (
+                  <ShelfItemCard key={item.id} item={item} layout={displayView === 'table' ? 'row' : 'grid'}
+                    density={displayView === 'compact' ? 'compact' : 'comfortable'} listOptions={listOptions}
+                    onIncrement={handleIncrement} progressBusy={Boolean(busyIds[item.id])} progressError={Boolean(errorIds[item.id])}
+                    isSelected={selectedIds.has(item.id)} isSelectionMode={selectionMode}
+                    onToggleSelection={toggleSelection} returnTo={currentReturnTo} />
+                ))}
+            </section>
+          </>
+        ))}
 
-      <BulkDeleteConfirmDialog
-        count={selectedIds.size}
-        errorMessage={bulkDeleteError}
-        isDeleting={isBulkDeleting}
-        isOpen={isBulkDeleteOpen}
-        onCancel={() => {
-          if (!isBulkDeleting) {
-            setIsBulkDeleteOpen(false)
-          }
-        }}
-        onConfirm={confirmBulkDelete}
-      />
+        {isHome && <RecentProgressActivity />}
+
+        {!isHome && <details className="min-w-0 rounded-xl border border-slate-800 bg-slate-900 p-4">
+          <summary className="cursor-pointer rounded-xl text-sm font-semibold text-slate-100 focus-visible:outline-2 focus-visible:outline-blue-400">
+            {t('library.completionByType')}
+          </summary>
+          <p className="mt-3 text-sm text-slate-400">{t('library.completionHint')}</p>
+          <div className="mt-4 grid min-w-0 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+            {completedUniverse.map((group) => (
+              <article key={group.label} className="min-w-0 rounded-xl border border-slate-800 bg-slate-950 p-4">
+                <h3 className="text-sm font-semibold text-slate-100">{getShelfDisplay(locale, group.label).label}</h3>
+                <p className="vault-metric mt-3 text-2xl font-bold text-white">
+                  {group.completionRate === null ? t('library.zeroItems') : `${group.completionRate}%`}
+                </p>
+                <p className="mt-2 text-sm text-slate-400">
+                  {group.total > 0 ? t('library.completedTotal', { completed: group.completed, total: group.total }) : t('library.noItemsYet')}
+                </p>
+              </article>
+            ))}
+          </div>
+        </details>}
+
+        {isHome && <section className="min-w-0 space-y-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-500/15 text-violet-200">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-lg font-bold tracking-tight text-white sm:text-2xl">{t('library.recommended')}</h2>
+              <p className="text-sm text-slate-400">
+                {t('library.recommendationHint')}
+              </p>
+            </div>
+          </div>
+
+          {visibleRecommendations.length > 0 ? (
+            <RecommendationCarousel itemCount={visibleRecommendations.length}>
+              {visibleRecommendations.map((recommendation) => (
+                <DiscoverRecommendationCard
+                  key={`${recommendation.provider}-${recommendation.title}`}
+                  listOptions={listOptions}
+                  onDismiss={dismissRecommendation}
+                  ownedItem={getOwnedRecommendationItem(recommendation)}
+                  recommendation={recommendation}
+                />
+              ))}
+            </RecommendationCarousel>
+          ) : (
+            <section className="glass-panel-soft flex min-h-[180px] flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-white/10 px-6 text-center">
+              <Sparkles className="h-8 w-8 text-slate-500" />
+              <div>
+                <h3 className="text-xl font-semibold text-white">{t('library.noRecommendations')}</h3>
+                <p className="mt-2 max-w-md text-sm text-slate-400">
+                  {t('library.noRecommendationsHint')}
+                </p>
+              </div>
+            </section>
+          )}
+        </section>}
+
+        {!isHome && <BulkDeleteConfirmDialog
+          count={selectedIds.size}
+          errorMessage={bulkDeleteError}
+          isDeleting={isBulkDeleting}
+          isOpen={isBulkDeleteOpen}
+          onCancel={() => {
+            if (!isBulkDeleting) {
+              setIsBulkDeleteOpen(false)
+            }
+          }}
+          onConfirm={confirmBulkDelete}
+        />}
+      </div>
     </div>
   )
 }
@@ -553,69 +472,6 @@ function normalizeRecommendationTitle(value: string) {
     .trim()
 }
 
-function InsightCard({ label, value }: { label: string; value: string }) {
-  return (
-    <article className="glass-panel surface-highlight min-w-0 rounded-xl p-3 sm:p-5">
-      <p className="min-h-8 text-xs text-slate-300 sm:min-h-0 sm:text-sm">{label}</p>
-      <p className="vault-metric mt-2 text-2xl font-bold text-white sm:mt-3 sm:text-3xl">{value}</p>
-    </article>
-  )
-}
-
 function isCompletedItem(item: MediaItem) {
   return item.status.trim().toLowerCase() === 'completed'
-}
-
-async function extractCoverAccent(imageUrl: string) {
-  return new Promise<string | null>((resolve) => {
-    const image = new window.Image()
-    image.crossOrigin = 'anonymous'
-    image.referrerPolicy = 'no-referrer'
-    image.onload = () => {
-      try {
-        const canvas = document.createElement('canvas')
-        const width = 24
-        const height = 24
-        canvas.width = width
-        canvas.height = height
-        const context = canvas.getContext('2d')
-
-        if (!context) {
-          resolve(null)
-          return
-        }
-
-        context.drawImage(image, 0, 0, width, height)
-        const { data } = context.getImageData(0, 0, width, height)
-        let red = 0
-        let green = 0
-        let blue = 0
-        let pixels = 0
-
-        for (let index = 0; index < data.length; index += 4) {
-          const alpha = data[index + 3]
-
-          if (alpha < 120) {
-            continue
-          }
-
-          red += data[index]
-          green += data[index + 1]
-          blue += data[index + 2]
-          pixels += 1
-        }
-
-        if (pixels === 0) {
-          resolve(null)
-          return
-        }
-
-        resolve(`${Math.round(red / pixels)} ${Math.round(green / pixels)} ${Math.round(blue / pixels)}`)
-      } catch {
-        resolve(null)
-      }
-    }
-    image.onerror = () => resolve(null)
-    image.src = imageUrl
-  })
 }

@@ -128,7 +128,7 @@ export default async function SettingsPage() {
             <div className="grid gap-4">
               <LanguageToggle />
               <p className="text-sm leading-6 text-slate-400"> {ui(locale, "Language, Library layout and saved views are remembered in this browser. Change the layout or save your current filters from Library.")} </p>
-              <ToolLink href="/"> {ui(locale, "Open Library preferences")} </ToolLink>
+              <ToolLink href="/library"> {ui(locale, "Open Library preferences")} </ToolLink>
             </div>
           </SettingsCard>
         </section>
@@ -157,7 +157,7 @@ export default async function SettingsPage() {
             <p className="text-sm leading-6 text-slate-400"> {ui(locale, "Review MyAnimeList imports in Import Center. To delete individual titles or a selection, use Library. Deletions require confirmation.")} </p>
             <div className="mt-4 flex flex-wrap gap-3">
               <ToolLink href="/import"> {ui(locale, "Manage import cleanup")} </ToolLink>
-              <ToolLink href="/"> {ui(locale, "Return to Library")} </ToolLink>
+              <ToolLink href="/library"> {ui(locale, "Return to Library")} </ToolLink>
             </div>
           </SettingsCard>
         </section>

@@ -1,11 +1,16 @@
 'use client'
 
-import { Play } from 'lucide-react'
+import Image from 'next/image'
+import Link from 'next/link'
+import { ArrowRight, Play } from 'lucide-react'
+import { useState } from 'react'
 
 import { getContinueItems } from '../lib/continue-items'
-import RecommendationCarousel from './RecommendationCarousel'
+import { translateType } from '../lib/i18n'
 import type { MediaItem } from '../lib/media'
+import { formatLocalizedProgress } from '../lib/media-form-labels'
 import type { AddToListOption } from './lists/AddToListButton'
+import ProgressIndicator from './ProgressIndicator'
 import ShelfItemCard from './ShelfItemCard'
 import { useLocale } from './LocaleProvider'
 
@@ -13,53 +18,76 @@ type ContinueShelfProps = {
   items: MediaItem[]
   listOptions: AddToListOption[]
   busyIds: Record<string, boolean>
-  errorIds?: Record<string, boolean>
-  isSelectionMode: boolean
+  errorIds: Record<string, boolean>
   onIncrement: (item: MediaItem) => void
-  accentHandler: (imageUrl: string | null) => void
   returnTo: string
-  density?: 'comfortable' | 'compact'
 }
 
 export default function ContinueShelf({
-  items, listOptions, busyIds, errorIds = {}, isSelectionMode, onIncrement, accentHandler, returnTo, density,
+  items, listOptions, busyIds, errorIds, onIncrement, returnTo,
 }: ContinueShelfProps) {
   const { t } = useLocale()
-  const continueItems = getContinueItems(items)
-
-  if (isSelectionMode || continueItems.length === 0) return null
+  const [featured, ...rest] = getContinueItems(items)
+  if (!featured) return null
 
   return (
-    <section aria-labelledby="continue-heading" className="min-w-0 space-y-4">
-      <div className="flex min-w-0 items-center gap-3">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-500/12 text-blue-200">
-          <Play aria-hidden="true" className="h-5 w-5" />
+    <>
+      <FeaturedEntry key={featured.imageUrl ?? featured.id} item={featured} returnTo={returnTo} />
+      {rest.length > 0 && <section aria-labelledby="continue-heading">
+        <div className="phase-one-section-heading">
+          <h2 id="continue-heading">{t('library.inProgress')}</h2>
+          <Link href="/library" className="phase-one-text-link">{t('nav.library')} <ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>
         </div>
-        <div className="min-w-0">
-          <h2 id="continue-heading" className="text-lg font-bold tracking-tight text-white sm:text-2xl">
-            {t('library.continue')}
-          </h2>
-          <p className="text-sm text-slate-400">
-            {t('library.continueHint')}
-          </p>
+        <div className="phase-one-continue-grid">
+          {rest.slice(0, 4).map((item) => (
+            <ShelfItemCard
+              key={item.id}
+              item={item}
+              layout="landscape"
+              listOptions={listOptions}
+              onIncrement={onIncrement}
+              progressBusy={Boolean(busyIds[item.id])}
+              progressError={Boolean(errorIds[item.id])}
+              returnTo={returnTo}
+            />
+          ))}
         </div>
-      </div>
-      <RecommendationCarousel itemCount={continueItems.length} label={t('library.continue')}>
-        {continueItems.map((item) => (
-          <ShelfItemCard
-            key={item.id}
-            accentHandler={accentHandler}
-            item={item}
-            layout="rail"
-            density={density}
-            listOptions={listOptions}
-            onIncrement={onIncrement}
-            progressBusy={Boolean(busyIds[item.id])}
-            progressError={Boolean(errorIds[item.id])}
-            returnTo={returnTo}
+      </section>}
+    </>
+  )
+}
+
+function FeaturedEntry({ item, returnTo }: { item: MediaItem; returnTo: string }) {
+  const { locale, t } = useLocale()
+  const [imageFailed, setImageFailed] = useState(false)
+
+  return (
+    <section className="phase-one-hero" aria-labelledby="featured-title">
+      {item.imageUrl && !imageFailed ? (
+        <div className="phase-one-hero-art">
+          <Image
+            src={item.imageUrl}
+            alt=""
+            fill
+            sizes="(max-width: 767px) 100vw, 650px"
+            className="object-cover object-[center_38%]"
+            onError={() => setImageFailed(true)}
           />
-        ))}
-      </RecommendationCarousel>
+        </div>
+      ) : <Play aria-hidden="true" className="phase-one-hero-fallback" />}
+      <div className="phase-one-hero-copy">
+        <p className="phase-one-kicker">{t('library.continue')}</p>
+        <h2 id="featured-title">{item.title}</h2>
+        <p className="text-slate-300">{translateType(locale, item.type)}</p>
+        <div className="mt-3 max-w-xs text-sm text-slate-300">
+          <ProgressIndicator item={item} />
+          <p className="mt-1">{formatLocalizedProgress(locale, item)}</p>
+        </div>
+        <Link href={{ pathname: `/items/${item.id}`, query: { returnTo } }} className="phase-one-primary mt-4">
+          <ArrowRight aria-hidden="true" className="h-4 w-4" />
+          {t('catalog.openItem')}
+        </Link>
+      </div>
     </section>
   )
 }
