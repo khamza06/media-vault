@@ -23,6 +23,7 @@ describe('daily progress authorization and version boundary', () => {
     expect(await response.json()).toEqual({ data: snapshot })
     expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('advance_item_progress', { p_item_id: id, p_expected_progress: 0, p_expected_last_progress_at: null })
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/')
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/library')
   })
   it('returns a conflict snapshot without issuing a second increment', async () => {
     mocks.rpc.mockResolvedValue({ data: { ...snapshot, outcome: 'conflict' }, error: null })

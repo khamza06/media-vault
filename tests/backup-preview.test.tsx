@@ -19,6 +19,17 @@ function upload(value: unknown) {
   fireEvent.change(screen.getByLabelText('Media Vault backup file'), { target: { files: [file] } })
 }
 describe('backup preview validation', () => {
+  it.each([0, 3, null])('preserves the selected Manga volume value %s through preview and restore', async volume => {
+    const manga = { ...row, id: '11111111-1111-4111-8111-111111111111', type: 'Manga', status: 'Reading', volume_progress: volume }
+    render(<ImportBackupForm />)
+    upload({ app: 'Media Vault', version: 1, items: [manga] })
+    await screen.findByText(/Backup parsed/)
+    expect(mocks.restoreBackupItemsAction).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore selected items' }))
+    await waitFor(() => expect(mocks.restoreBackupItemsAction).toHaveBeenCalledWith([
+      expect.objectContaining({ id: manga.id, progress: 5, volume_progress: volume, notes: row.notes }),
+    ]))
+  })
   it('reports malformed original dates before any restore is enabled', async () => {
     render(<ImportBackupForm />); upload([{ ...row, created_at: 'invalid timestamp' }])
     await screen.findByText('Added date must be a valid timestamp or empty.')
@@ -50,6 +61,7 @@ describe('backup preview validation', () => {
     await waitFor(() => expect(mocks.restoreBackupCollectionsAction).toHaveBeenCalledWith({ items: [expect.objectContaining({ id, notes: row.notes })], lists: [list] }))
     expect(mocks.restoreBackupItemsAction).not.toHaveBeenCalled()
     await screen.findByText(/Lists: restored 1/)
+    expect((await screen.findByRole('link', { name: 'Go to Library' })).getAttribute('href')).toBe('/library')
   })
   it('rejects broken v2 references before enabling restore', async () => {
     render(<ImportBackupForm />); upload({ app: 'Media Vault', version: 2, items: [], lists: [{ id: '22222222-2222-4222-8222-222222222222', name: 'Broken', item_ids: ['11111111-1111-4111-8111-111111111111'] }] })

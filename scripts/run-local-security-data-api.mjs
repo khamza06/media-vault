@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fixture, runHttpCases } from './security-data-api-http-cases.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const output = dirname(root.replace(/\/$/, ''))
+const output = process.env.MEDIA_VAULT_LOCAL_OUTPUT || dirname(root.replace(/\/$/, ''))
 const integrationBase = 'b04bd39497d51cacc8d2dffb1885cdae2734780d'
 const recoveredSource = 'a7c7c00622d1d678118998766e5cde6b95687734'
 const timestamp = '20261125115343_pin_set_updated_at_search_path.sql'
@@ -112,7 +112,7 @@ function fixtureGateway(tokens) {
         response.end(JSON.stringify(id ? { id, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2020-01-01T00:00:00Z' } : { message: 'Invalid fixture session' }))
         return
       }
-      if (!url.pathname.startsWith('/rest/v1/') || !['GET', 'HEAD', 'PATCH', 'POST'].includes(request.method)) {
+      if (!url.pathname.startsWith('/rest/v1/') || !['GET', 'HEAD', 'PATCH', 'POST', 'DELETE'].includes(request.method)) {
         response.writeHead(404).end()
         return
       }
@@ -142,15 +142,17 @@ function fixtureGateway(tokens) {
 }
 
 async function runSmoke() {
+  mkdirSync(output, { recursive: true, mode: 0o700 })
   const migrations = readdirSync(join(root, 'supabase/migrations')).filter(file => file.endsWith('.sql')).sort()
   assert.equal(git('merge-base', integrationBase, 'HEAD'), integrationBase)
-  for (const file of migrations) {
-    const original = run('/usr/bin/git', ['show', recoveredSource + ':supabase/migrations/' + file]).value
-    assert.equal(readFileSync(join(root, 'supabase/migrations', file), 'utf8').trim(), original)
-  }
+  // Pin the reviewed bytes, not an unreachable commit in a private worktree.
+  // A clean clone of this branch must be able to reproduce the local rehearsal.
+  const migrationPins = JSON.parse(sqlFile('v13-migration-checksums.json'))
+  assert.deepEqual(migrations, Object.keys(migrationPins).sort())
   assert.deepEqual(migrations.slice(-2), [timestamp, projection])
   assert.equal(migrations.length, 24)
   const hashes = Object.fromEntries(migrations.map(file => [file, sha(join(root, 'supabase/migrations', file))]))
+  for (const file of migrations) assert.equal(hashes[file], migrationPins[file])
   for (const [file, hash] of Object.entries(checksums)) assert.equal(hashes[file], hash)
   assert.ok(!readdirSync(root).some(name => /^\.env($|\.)/.test(name) && name !== '.env.example'), 'unexpected environment file')
   const fixtureHome = join(output, 'smoke-runtime-home')
@@ -179,8 +181,17 @@ async function runSmoke() {
   sql(sqlFile('security-api-platform-fixture.sql'), [], { logName: 'platform-sql.log' })
   sql(readFileSync(join(root, 'supabase/bootstrap.sql'), 'utf8'), [], { logName: 'bootstrap-sql.log' })
   let legacyHash
+  let legacyInventory
   const legacyRow = "'90000000-0000-4000-8000-000000000001'"
   const legacyDigest = `SELECT md5(jsonb_build_array(id,user_id,title,type,status,progress,total_progress,notes,rating)::text) FROM public.items WHERE id=${legacyRow};`
+  // Compare the actual seven-migration data, including collection ownership,
+  // not merely one counter or row count. Newly introduced columns are excluded.
+  const legacyInventoryQuery = `SELECT jsonb_build_object(
+    'items',(SELECT jsonb_agg(jsonb_build_array(id,user_id,title,type,status,progress,total_progress,notes,rating,favorite,genres) ORDER BY id) FROM public.items WHERE user_id::text LIKE '90000000-%'),
+    'lists',(SELECT jsonb_agg(to_jsonb(l) ORDER BY id) FROM public.lists l WHERE user_id::text LIKE '90000000-%'),
+    'memberships',(SELECT jsonb_agg(to_jsonb(li) ORDER BY id) FROM public.list_items li WHERE user_id::text LIKE '90000000-%'),
+    'profiles',(SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM public.profiles p WHERE id::text LIKE '90000000-%'),
+    'history',(SELECT jsonb_agg(to_jsonb(e) ORDER BY id) FROM public.progress_events e WHERE user_id::text LIKE '90000000-%'));`
   for (const [index, file] of migrations.slice(0, -2).entries()) {
     stage = file
     sql(readFileSync(join(root, 'supabase/migrations', file), 'utf8'), [], { logName: file + '.log' })
@@ -190,6 +201,8 @@ async function runSmoke() {
         INSERT INTO public.items(id,user_id,title,type,status,progress,total_progress,notes,rating) VALUES
         (${legacyRow},'90000000-0000-4000-8000-000000000002','Synthetic pre-upgrade Manga','Manga','Reading',12,100,'Synthetic unchanged private note',8);`)
       legacyHash = sql(legacyDigest, ['-At']).value
+      sql(sqlFile('v13-legacy-preservation-fixture.sql'), [], { logName: 'v13-legacy-fixture.log' })
+      legacyInventory = sql(legacyInventoryQuery, ['-At']).value
     }
   }
   stage = 'timestamp migration safety rehearsal'
@@ -215,6 +228,14 @@ ALTER VIEW public.public_items OWNER TO mv_local_migrator;`)
   dc(['cp', join(root, 'supabase/migrations', projection), pgName + ':/tmp/projection.sql'])
   sql(sqlFile('public-items-projection-checks.sql'), ['-v', 'migration=/tmp/projection.sql'], { logName: 'projection-sql.log' })
   assert.equal(sql(legacyDigest, ['-At']).value, legacyHash, 'pre-upgrade personal data changed')
+  assert.equal(sql(legacyInventoryQuery, ['-At']).value, legacyInventory, 'pre-upgrade items or collections changed')
+  stage = 'V1.3 upgraded schema progress and catalog regressions'
+  sql(sqlFile('v13-progress-security-checks.sql'), [], { logName: 'v13-progress-security.log' })
+  sql(readFileSync(join(root, 'tests/fixtures/book-catalog-pg.sql'), 'utf8'), [], { logName: 'book-catalog-sql.log' })
+  sql(readFileSync(join(root, 'tests/fixtures/verified-book-editions-pg.sql'), 'utf8'),
+    ['-v', `book_fixture=${readFileSync(join(root, 'tests/fixtures/verified-book-editions.json'), 'utf8')}`],
+    { logName: 'book-editions-sql.log' })
+  assert.equal(sql(legacyInventoryQuery, ['-At']).value, legacyInventory, 'rolled-back fixture changed preserved data')
   sql(`BEGIN; SET LOCAL ROLE authenticated; SET LOCAL \"request.jwt.claim.sub\" = '90000000-0000-4000-8000-000000000002';
     UPDATE public.items SET volume_progress=2 WHERE id=${legacyRow};
     DO $$ BEGIN IF NOT EXISTS (SELECT FROM public.items WHERE id=${legacyRow} AND progress=12 AND volume_progress=2) THEN RAISE EXCEPTION 'volume changed chapters'; END IF; END $$;
@@ -235,7 +256,10 @@ GRANT anon, authenticated TO fixture_authenticator;`)
     AND NOT rolbypassrls AND NOT rolsuper
     FROM pg_roles WHERE rolname='fixture_authenticator';`, ['-At']).value, 't')
   evidence.sql = { postgres: '17.11', predecessorMigrations: 22, securityMigrations: 2,
-    projectionAssertions: 6, timestampAssertions, timestampMetadata: 'PASS', sevenMigrationUpgradePreserved: true, chapterVolumeIndependence: true, transactionalRollback: true }
+    projectionAssertions: 6, timestampAssertions, timestampMetadata: 'PASS', sevenMigrationUpgradePreserved: true,
+    preservedItems: 15, preservedLists: 2, preservedMemberships: 14, preservedAccounts: 2, preservedProgressEvents: 2,
+    preservedInventorySha256: createHash('sha256').update(legacyInventory).digest('hex'),
+    chapterVolumeIndependence: true, mangaFamilySecurity: 'PASS', bookCatalogAndEditions: 'PASS', transactionalRollback: true }
 
   stage = 'PostgREST startup'
   const version = dc(['run', '--rm', '--pull=never', '--network', 'none', '--entrypoint', '/bin/postgrest', postgrest, '--version']).value
@@ -281,6 +305,12 @@ GRANT anon, authenticated TO fixture_authenticator;`)
   evidence.next = 'Next.js production Webpack build served on loopback'
   evidence.auth = 'Synthetic Auth user lookup only; PostgREST verifies locally signed tokens'
   assert.equal(evidence.http.failed, 0)
+  if (process.env.MEDIA_VAULT_LOCAL_BROWSER === '1') {
+    stage = 'V1.3 local browser acceptance'
+    const { runBrowserCases } = await import('./v13-local-browser-cases.mjs')
+    evidence.browser = await runBrowserCases({ appOrigin, tokens, output, report })
+    assert.equal(evidence.browser.failed, 0)
+  }
 }
 
 async function cleanup() {

@@ -293,7 +293,7 @@ export default function ImportBackupForm() {
               {restoreResult.listsRestored > 0 ? <Link href="/lists" className="inline-flex min-h-11 items-center rounded-xl border border-slate-600 px-3 py-2 text-sm text-white"> {copy("Review restored lists")} </Link> : null}
             </div> : null}
             {backupHistory ? <p className="mt-2">{formatText("Progress history restored: {value0} events. Skipped {value1}. Failed {value2}.", { value0: historyRestoreResult?.restored ?? 0, value1: historyRestoreResult?.skipped ?? 0, value2: historyRestoreResult?.failed ?? 0 })} {formatText('Selected {value0}. Attempted {value1}. Unresolved {value2}. Not attempted {value3}.', { value0: historyRestoreResult?.selected ?? selectedHistoryEvents.length, value1: historyRestoreResult?.attempted ?? 0, value2: historyRestoreResult?.unresolved ?? 0, value3: historyRestoreResult?.notAttempted ?? selectedHistoryEvents.length })}</p> : null}
-            {restoreResult.restored > 0 ? (<Link href="/" className="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl border border-emerald-300/40 bg-emerald-500/20 px-4 py-2 text-sm font-bold text-white transition hover:bg-emerald-400/25"> {copy("Go to Library")} </Link>) : null}
+            {restoreResult.restored > 0 ? (<Link href="/library" className="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl border border-emerald-300/40 bg-emerald-500/20 px-4 py-2 text-sm font-bold text-white transition hover:bg-emerald-400/25"> {copy("Go to Library")} </Link>) : null}
           </div>) : null}
 
         <button type="button" onClick={() => void handleRestore()} disabled={isParsing || isRestoring || (selectedItems.length === 0 && selectedLists.length === 0)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-500 px-5 py-3 text-sm font-semibold text-white shadow-[0_16px_40px_rgba(59,130,246,0.32)] transition hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto">
@@ -409,6 +409,9 @@ function toPreviewItem(record: Record<string, unknown>, index: number): VaultExp
         title: getString(record.title),
         total_progress: getNullableNumber(record.total_progress),
         type: getString(record.type),
+        ...(Object.hasOwn(record, 'volume_progress')
+            ? { volume_progress: getNullableNumber(record.volume_progress) }
+            : {}),
     };
 }
 function validatePreviewItem(item: VaultExportItem) {

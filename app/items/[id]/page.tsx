@@ -1,6 +1,6 @@
 
 import { ui } from '../../../lib/ui-i18n'
-import { t } from '../../../lib/i18n'
+import { t, translateStatus, translateType } from '../../../lib/i18n'
 import { getRequestLocale } from '../../../lib/i18n-server'
 import type { Metadata } from 'next'
 import Image from 'next/image'
@@ -38,7 +38,7 @@ export async function generateMetadata(
 
   return {
     title: ui(locale, "{value0} | Media Vault", { value0: item.title }),
-    description: ui(locale, "{value0} entry currently marked as {value1}.", { value0: item.type, value1: item.status }),
+    description: ui(locale, "{value0} entry currently marked as {value1}.", { value0: translateType(locale, item.type ?? ''), value1: translateStatus(locale, item.status ?? 'Planning') }),
   }
 }
 
@@ -99,7 +99,7 @@ export default async function ItemDetailsPage(props: PageProps<'/items/[id]'>) {
                 className="object-cover"
               />
             ) : (
-              <CoverPlaceholder title={item.title} type={item.type} />
+              <CoverPlaceholder title={item.title} type={item.type} typeLabel={translateType(locale, mediaItem.type)} />
             )}
           </div>
 
@@ -109,8 +109,8 @@ export default async function ItemDetailsPage(props: PageProps<'/items/[id]'>) {
           <div className="glass-panel order-1 min-w-0 space-y-4 rounded-xl p-5 sm:p-6 lg:col-start-2 lg:row-start-1">
             <div className="flex flex-wrap gap-2">
               {mediaItem.favorite ? <Badge tone="favorite"> {ui(locale, "Favorite")} </Badge> : null}
-              <Badge>{item.status}</Badge>
-              <Badge tone="muted">{item.type}</Badge>
+              <Badge>{translateStatus(locale, mediaItem.status)}</Badge>
+              <Badge tone="muted">{translateType(locale, mediaItem.type)}</Badge>
             </div>
 
             <div>
@@ -180,8 +180,8 @@ async function ItemSnapshot({ addedAt, item }: { addedAt: string; item: MediaIte
     <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
       <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400"> {ui(locale, "Quick snapshot")} </p>
       <dl className="mt-4 space-y-3">
-        <SnapshotRow label={ui(locale, "Type")} value={item.type} />
-        <SnapshotRow label={ui(locale, "Status")} value={item.status} />
+        <SnapshotRow label={ui(locale, "Type")} value={translateType(locale, item.type)} />
+        <SnapshotRow label={ui(locale, "Status")} value={translateStatus(locale, item.status)} />
         <SnapshotRow label={ui(locale, "My rating")} value={item.rating ? `${item.rating} / 10` : ui(locale, "Not rated")} />
         <SnapshotRow label={ui(locale, "Progress")} value={progressLabel} />
         <SnapshotRow label={ui(locale, "Added")} value={addedAt} />

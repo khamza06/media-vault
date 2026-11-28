@@ -48,6 +48,13 @@ it('rolls back a rejected volume step and retains the chapter counter', async ()
   expect(effects.change).toHaveBeenCalledExactlyOnceWith('synthetic-manga', { volumeProgress:3 })
   expect((screen.getByRole('spinbutton', { name:'Current Chapter' }) as HTMLInputElement).value).toBe('12')
 })
+it.each(['Manga', 'Manhwa', 'Manhua'])('moves Planning %s to Reading after chapter progress is saved', async type => {
+  const plannedManga = toMediaItem({ id:'planned-manga',title:'Planned manga',type,status:'Planning',progress:0,total_progress:100 })
+  render(<ItemQuickEditPanel item={plannedManga} />)
+  fireEvent.click(screen.getByRole('button', { name:'+1' }))
+  await waitFor(() => expect(effects.change).toHaveBeenCalledExactlyOnceWith('planned-manga', { progress:1 }))
+  await waitFor(() => expect(screen.getByRole('combobox', { name:'Status' }).textContent).toContain('Reading'))
+})
 it('uses one-unit completion only for the explicitly identified Anime film', async () => {
   const film = toMediaItem({id:'synthetic-film',title:'Synthetic film',type:'Anime',status:'Planning',progress:0,total_progress:1})
   render(<ItemQuickEditPanel item={film} animeFormat="film" />)

@@ -1,5 +1,8 @@
 -- Synthetic records for a disposable PostgreSQL instance with the catalog migrations applied.
 BEGIN;
+INSERT INTO auth.users(id) VALUES
+('30000000-0000-4000-8000-000000000001'),
+('30000000-0000-4000-8000-000000000002');
 INSERT INTO media_vault_private.catalog_grants
 (id,source_kind,source_reference,rights_basis,scope_note,reviewed_by,reviewed_at,permissions)
 VALUES

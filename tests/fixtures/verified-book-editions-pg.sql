@@ -1,5 +1,8 @@
 -- Disposable PostgreSQL only. Pass verified-book-editions.json as the psql variable book_fixture.
 BEGIN;
+INSERT INTO auth.users(id) VALUES
+('30000000-0000-4000-8000-000000000021'),
+('30000000-0000-4000-8000-000000000022');
 
 CREATE TEMP TABLE fixture_works AS
 SELECT value AS data FROM jsonb_array_elements((:'book_fixture'::jsonb)->'works');

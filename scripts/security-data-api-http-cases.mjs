@@ -221,6 +221,45 @@ export async function runHttpCases({ apiOrigin, appOrigin, tokens, report, cooki
     assert.doesNotMatch(result.data, /vol\. 6/)
   })
 
+  test('backup', 'inconsistent memberships fail closed; exact synthetic owner cleanup permits export', async () => {
+    const broken = await app('/api/backup', { role: 'owner' })
+    assert.equal(broken.status, 500)
+    assert.match(JSON.parse(broken.data).error, /unavailable list items/)
+    const removed = rows(await data(`list_items?id=eq.40000000-0000-4000-8000-000000000004&user_id=eq.${owner}`,
+      { role: 'owner', method: 'DELETE', headers: { Prefer: 'return=representation' } }))
+    assert.equal(removed.length, 1)
+    assert.equal(removed[0].id, '40000000-0000-4000-8000-000000000004')
+  })
+  test('backup', 'private JSON export paginates all owner items, volumes, collections and history', async () => {
+    assert.equal((await app('/api/backup')).status, 401)
+    const exported = await app('/api/backup', { role: 'owner' })
+    assert.equal(exported.status, 200)
+    const backup = JSON.parse(exported.data)
+    assert.equal(backup.version, 3)
+    assert.equal(backup.items.length, 5)
+    assert.equal(new Set(backup.items.map(row => row.id)).size, 5)
+    assert.ok(backup.items.every(row => row.id !== hidden))
+    const manga = backup.items.find(row => row.id === item)
+    assert.equal(manga.volume_progress, 6)
+    assert.equal(manga.progress, 4)
+    assert.equal(manga.notes, 'private edit marker')
+    assert.equal(backup.history.source_user_id, owner)
+    assert.ok(backup.history.progress_events.every(row => row.user_id === owner))
+    assert.ok(backup.lists.every(row => row.item_ids.every(id => backup.items.some(item => item.id === id))))
+  })
+  test('backup', 'owner CSV includes independent volumes and share JSON omits notes/history', async () => {
+    const csv = await app('/api/backup?format=csv', { role: 'owner' })
+    assert.equal(csv.status, 200)
+    assert.ok(csv.data.split('\n')[0].includes('Volume Progress'))
+    assert.ok(csv.data.includes('private edit marker'))
+    const shared = await app('/api/backup?scope=share-export', { role: 'owner' })
+    assert.equal(shared.status, 200)
+    const payload = JSON.parse(shared.data)
+    assert.ok(!('history' in payload))
+    assert.ok(payload.items.every(row => row.notes === '' && !('work_identity' in row)))
+    assert.doesNotMatch(shared.data, /private edit marker/)
+  })
+
   let failed = 0
   for (const { group, label, run } of cases) {
     statuses = []
