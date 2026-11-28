@@ -127,7 +127,7 @@ const autoDetectHeaders: Record<CsvMappingField, string[]> = {
     'my_read_chapters',
   ],
   volume_progress: ['volume_progress', 'volumes', 'read_volumes', 'my_read_volumes'],
-  rating: ['rating', 'score', 'my_score'],
+  rating: ['rating', 'my_rating', 'score', 'my_score'],
   status: ['status', 'my_status'],
   title: ['title', 'name', 'series_title', 'media_title'],
   type: ['type', 'media_type', 'category'],
@@ -234,7 +234,9 @@ function detectMapping(headers: string[]): CsvColumnMapping {
 
   return mappingFields.reduce<CsvColumnMapping>((mapping, { field }) => {
     const aliases = autoDetectHeaders[field].map(normalizeHeader)
-    const match = normalizedHeaders.find(({ normalized }) => aliases.includes(normalized))
+    // Prefer an explicit field header over generic aliases such as personal ID.
+    const match = normalizedHeaders.find(({ normalized }) => normalized === normalizeHeader(field))
+      ?? normalizedHeaders.find(({ normalized }) => aliases.includes(normalized))
 
     return {
       ...mapping,

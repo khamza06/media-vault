@@ -32,6 +32,19 @@ beforeEach(() => {
 })
 
 describe('catalog API validation', () => {
+  it.each([
+    [new Error('SYNTHETIC_PRIVATE_PROVIDER_DETAIL'), 503, null],
+    [Object.assign(new Error('SYNTHETIC_PRIVATE_PROVIDER_DETAIL'), { status: 429, retryAfter: '17' }), 429, '17'],
+    [Object.assign(new Error('SYNTHETIC_PRIVATE_PROVIDER_DETAIL'), { status: 429, retryAfter: 'bad\r\nheader' }), 429, null],
+  ] as const)('handles details failure %# without leaking provider diagnostics', async (failure, status, retryAfter) => {
+    mocks.getTmdbCandidateById.mockRejectedValue(failure)
+    const response = await details(request({ id: 'tmdb:movie:123', type: 'movie' }))
+    expect(response.status).toBe(status)
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store')
+    expect(response.headers.get('Retry-After')).toBe(retryAfter)
+    expect(JSON.stringify(await response.json())).not.toContain('SYNTHETIC_PRIVATE')
+    expect(mocks.getTmdbCandidateById).toHaveBeenCalledTimes(1)
+  })
   it.each([['Атака титанов','anime','ru'],['進撃','anime','ja'],['蟲師','manga','ja'],['나 혼자만 레벨업','manhwa','ko'],['長歌行','manhua','zh'],['Inception','movie','en']])('uses query script and catalog type for %s',async(query,type,language)=>{
     const response=await search(request({source:'wikidata',query,type,mode:'full'}))
     expect(response.status).toBe(200)

@@ -10,6 +10,8 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: mocks.refresh }
 // Mapping semantics are tested here; actual Radix pointer/keyboard is browser-tested.
 vi.mock('../components/ui/AppSelect', () => ({ default: ({ ariaLabel, value, onValueChange, options }: { ariaLabel: string; value: string; onValueChange: (value: string) => void; options: { value: string; label: string }[] }) => <select aria-label={ariaLabel} value={value} onChange={e => onValueChange(e.target.value)}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select> }))
 import CsvImporter from '../components/import/CsvImporter'
+import { serializeVaultExportCsv } from '../lib/backup'
+import { toMediaItem } from '../lib/media'
 
 const render = renderWithLocale
 
@@ -25,6 +27,32 @@ async function upload(text: string) {
 }
 
 describe('CSV preview', () => {
+  it.each(['Movie', 'Manga'] as const)('reimports exported %s provider ID instead of the personal UUID', async type => {
+    const item = toMediaItem({ id: '11111111-1111-4111-8111-111111111111', title: 'Novel', type,
+      status: type === 'Movie' ? 'Completed' : 'Reading', progress: type === 'Movie' ? 1 : 12,
+      total_progress: type === 'Movie' ? 1 : 100, volume_progress: type === 'Movie' ? null : 2,
+      rating: 8, notes: '  **Keep**\n', external_source: type === 'Movie' ? 'tmdb' : 'anilist', external_id: '123' })
+    render(<CsvImporter canImport />)
+    await upload(serializeVaultExportCsv([item]))
+    expect((screen.getByRole('combobox', { name: 'External ID column' }) as HTMLSelectElement).value).toBe('External ID')
+    fireEvent.click(screen.getByRole('button', { name: 'Import selected CSV rows' }))
+    await waitFor(() => expect(mocks.importCsvItems).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ external_id: '123', external_source: item.externalSource, notes: item.notes,
+        type: type.toLowerCase(), status: item.status, rating: 8, progress: item.progress, volume_progress: item.volumeProgress ?? null }),
+    ]))
+  })
+  it('automatically maps the personal rating from an exported My Rating column', async () => {
+    render(<CsvImporter canImport />)
+    await upload('Title,Type,My Rating,Progress\nNovel,Book,8,12\n')
+    expect((screen.getByRole('combobox', { name: 'Rating column' }) as HTMLSelectElement).value).toBe('My Rating')
+    fireEvent.click(screen.getByRole('button', { name: 'Import selected CSV rows' }))
+    await waitFor(() => expect(mocks.importCsvItems).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ rating: 8 })]))
+  })
+  it('retains generic ID fallback when no explicit External ID column exists', async () => {
+    render(<CsvImporter canImport />)
+    await upload('ID,Title,Type\n123,Novel,Manga\n')
+    expect((screen.getByRole('combobox', { name: 'External ID column' }) as HTMLSelectElement).value).toBe('ID')
+  })
   it('shows original bad values, excludes that row even from Select all and imports only clean rows', async () => {
     render(<CsvImporter canImport />)
     await upload('title,type,status,rating,progress,volume_progress,notes\r\nInvalid row,Manga,Reading,oops,three,not-a-number,Keep bad row\r\nValid row,Manga,Reading,10,0,2,"  **Keep**\nnotes  "\r\nEmpty row,Manga,Reading,,,,\r\n')
