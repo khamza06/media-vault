@@ -1,42 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-const mocks = vi.hoisted(() => ({ requireCurrentUser: vi.fn(), eq: vi.fn(), limit: vi.fn(), remove: vi.fn() }))
+const mocks = vi.hoisted(() => ({ requireCurrentUser: vi.fn(), createSupabaseServerClient: vi.fn() }))
 vi.mock('server-only', () => ({}))
 vi.mock('../lib/auth/dal', () => mocks)
-vi.mock('../lib/supabase/server', () => ({ createSupabaseServerClient: () => ({ from: () => ({ select: () => query }), storage: { from: () => ({ remove: mocks.remove }) } }) }))
+vi.mock('../lib/supabase/server', () => mocks)
 import { deleteOwnedCoverByPublicUrl } from '../lib/data/storage'
-const query = { eq: mocks.eq, limit: mocks.limit }
-const url = 'https://fixture.supabase.co/storage/v1/object/public/media-covers/owner/cover.png'
+const owner = '11111111-1111-4111-8111-111111111111'
+const reference = `private-cover:${owner}/123-22222222-2222-4222-8222-222222222222.png`
 beforeEach(() => {
-  mocks.requireCurrentUser.mockResolvedValue({ id: 'owner', accessToken: 'synthetic' })
-  mocks.eq.mockReturnValue(query)
-  mocks.limit.mockResolvedValue({ data: [], error: null })
-  mocks.remove.mockResolvedValue({ error: null })
+  vi.resetAllMocks()
+  mocks.requireCurrentUser.mockImplementation(() => { throw new Error('Must not authenticate for retained cleanup') })
+  mocks.createSupabaseServerClient.mockImplementation(() => { throw new Error('Must not query references or delete files') })
 })
-describe('post-commit cover cleanup', () => {
-  it('preserves a cover still referenced by another owned item', async () => {
-    mocks.limit.mockResolvedValue({ data: [{ id: 'other-item' }], error: null })
-    await deleteOwnedCoverByPublicUrl(url)
-    expect(mocks.remove).not.toHaveBeenCalled()
-    expect(mocks.eq).toHaveBeenCalledWith('user_id', 'owner')
-    expect(mocks.eq).toHaveBeenCalledWith('image_url', url)
-  })
-  it('removes an unreferenced cover but fails safe if reference lookup fails', async () => {
-    await deleteOwnedCoverByPublicUrl(url)
-    expect(mocks.remove).toHaveBeenCalledWith(['owner/cover.png'])
-    mocks.remove.mockClear()
-    mocks.limit.mockResolvedValue({ data: null, error: { message: 'offline' } })
-    await deleteOwnedCoverByPublicUrl(url)
-    expect(mocks.remove).not.toHaveBeenCalled()
-  })
-  it('does not turn a committed item write into a failure when Storage throws', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    mocks.remove.mockRejectedValue(new Error('offline'))
-    await expect(deleteOwnedCoverByPublicUrl(url)).resolves.toBeUndefined()
-  })
-  it('never deletes a foreign folder or an unrelated provider image', async () => {
-    await deleteOwnedCoverByPublicUrl(url.replace('/owner/', '/other/'))
-    await deleteOwnedCoverByPublicUrl('https://provider.invalid/cover.png')
-    expect(mocks.limit).not.toHaveBeenCalled()
-    expect(mocks.remove).not.toHaveBeenCalled()
-  })
+describe('retained post-commit covers', () => {
+  it.each([reference, reference.replace(owner, '33333333-3333-4333-8333-333333333333'),
+    'https://fixture.invalid/storage/v1/object/public/media-covers/legacy.png', 'https://provider.invalid/a.png', null, undefined])(
+    'preserves every object for %s without a reference-check/delete race', async value => {
+      await expect(deleteOwnedCoverByPublicUrl(value)).resolves.toBeUndefined()
+      expect(mocks.requireCurrentUser).not.toHaveBeenCalled()
+      expect(mocks.createSupabaseServerClient).not.toHaveBeenCalled()
+    })
 })

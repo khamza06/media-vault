@@ -11,3 +11,6 @@ export function resolveMetadataLanguage(value: unknown): MetadataLanguage {
 export function tmdbLanguage(value: MetadataLanguage) {
   return value === 'ru' ? 'ru-RU' : 'en-US'
 }
+
+/** Provider/search language, independent of the English-only UI. */
+export type CatalogLanguage = 'en' | 'ru'

@@ -18,6 +18,7 @@ const query = {
   then: (resolve: (value: typeof mocks.result) => unknown) => Promise.resolve(mocks.result).then(resolve),
 }
 beforeEach(() => {
+  vi.clearAllMocks()
   mocks.result = { data: [{ id: 'item', user_id: 'owner', title: 'Public title', type: 'Anime', status: 'Planning', notes: 'PRIVATE SENTINEL' }], error: null, count: 1 }
   for (const fn of [mocks.from, mocks.select, mocks.eq, mocks.or, mocks.ilike]) fn.mockReturnValue(query)
 })
@@ -30,6 +31,7 @@ describe('public notes boundary', () => {
     expect(mocks.select.mock.calls[0][0].split(', ')).not.toContain('notes')
     expect(JSON.stringify(result.data)).not.toContain('PRIVATE SENTINEL')
     expect(result.data?.[0]).not.toHaveProperty('notes')
+    expect(result.data?.[0]).toMatchObject({ title: 'Saved Anime', genres: [], image_url: null, total_progress: null, external_rating_label: null, external_rating_value: null, external_source: null, external_id: null })
   })
   it('fails closed instead of falling back to a note-bearing table on schema errors', async () => {
     mocks.result = { data: null, error: { message: 'public_items missing' }, count: 0 }
@@ -40,12 +42,13 @@ describe('public notes boundary', () => {
     expect(JSON.stringify((await getSharedItemsByUserId('owner')).data)).not.toContain('PRIVATE SENTINEL')
     expect(mocks.from).toHaveBeenCalledWith('public_items')
   })
-  it.each([undefined, { id: 'visitor', accessToken: 'synthetic' }])('does not search notes for a non-owner', async (viewer) => {
-    const result = await getDiscoveryHubItemsByUserId('owner', filters, viewer)
+  it.each([undefined, { id: 'visitor', accessToken: 'synthetic' }])('filters sanitized titles and never searches notes for a non-owner', async (viewer) => {
+    const result = await getDiscoveryHubItemsByUserId('owner', { ...filters, query: 'Saved Anime' }, viewer)
     expect(mocks.from.mock.calls.every(([table]) => table === 'public_items')).toBe(true)
-    expect(mocks.ilike).toHaveBeenCalledWith('title', '*PRIVATE SENTINEL*')
+    expect(mocks.ilike).not.toHaveBeenCalled()
     expect(mocks.or).not.toHaveBeenCalled()
     expect(JSON.stringify(result.data)).not.toContain('PRIVATE SENTINEL')
+    expect(result.data?.[0].title).toBe('Saved Anime')
   })
   it('retains owner notes and private title/notes search', async () => {
     const result = await getDiscoveryHubItemsByUserId('owner', filters, { id: 'owner', accessToken: 'synthetic' })
@@ -54,11 +57,13 @@ describe('public notes boundary', () => {
     expect(result.data?.[0].notes).toBe('PRIVATE SENTINEL')
   })
   it('loads public genre options from the safe view too', async () => {
-    await getDiscoveryHubGenresByUserId('owner')
-    expect(mocks.from).toHaveBeenCalledWith('public_items')
+    expect(await getDiscoveryHubGenresByUserId('owner')).toEqual([])
+    expect(mocks.from).not.toHaveBeenCalled()
   })
   it('retains only explicitly public columns', () => {
-    expect(publicItemRecords([{ id: 'x', title: 'Title', notes: 'secret', future_private_field: 'secret' }]))
-      .toEqual([{ id: 'x', title: 'Title' }])
+    const result = publicItemRecords([{ id: 'x', title: 'Title', notes: 'secret', future_private_field: 'secret' }])
+    expect(result[0]).toMatchObject({ id: 'x', title: 'Saved item', genres: [], image_url: null, total_progress: null, external_source: null, external_id: null })
+    expect(result[0]).not.toHaveProperty('notes')
+    expect(result[0]).not.toHaveProperty('future_private_field')
   })
 })

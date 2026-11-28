@@ -9,7 +9,9 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:providers": "vitest run --config vitest.providers.config.mts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "qa:beta": "node scripts/qa-beta/run.mjs",
+    "test:qa-beta": "node --test scripts/qa-beta/*.test.mjs"
   },
   "dependencies": {
     "@radix-ui/react-select": "^2.2.6",

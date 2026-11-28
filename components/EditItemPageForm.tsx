@@ -6,6 +6,7 @@ import { FormEvent, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
+import { getSafeInternalPath } from '../lib/navigation'
 import { updateItemAction } from '../app/actions/items'
 import { uploadCoverFile } from '../lib/cover-upload'
 import { useLocale } from './LocaleProvider'
@@ -15,6 +16,7 @@ import MediaItemForm from './MediaItemForm'
 import { useToast } from './ToastProvider'
 
 type EditItemPageFormProps = {
+  typeLocked?: boolean
   item: MediaItem
   returnTo: string
 }
@@ -31,6 +33,7 @@ function createFormState(item: MediaItem): MediaItemInput {
     type: item.type,
     status: item.status,
     progress: item.progress > 0 ? String(item.progress) : '',
+    volumeProgress: item.volumeProgress == null ? '' : String(item.volumeProgress),
     totalProgress: item.totalProgress ? String(item.totalProgress) : '',
     rating: item.rating ? String(item.rating) : '',
     imageUrl: item.imageUrl ?? '',
@@ -42,8 +45,10 @@ function createFormState(item: MediaItem): MediaItemInput {
 export default function EditItemPageForm({
   item,
   returnTo,
+  typeLocked = false,
 }: EditItemPageFormProps) {
   const router = useRouter()
+  const safeReturnTo = getSafeInternalPath(returnTo) ?? `/items/${item.id}`
   const { locale, t  } = useLocale()
   const { showToast } = useToast()
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -112,7 +117,7 @@ export default function EditItemPageForm({
       }
 
       showToast(t('toast.itemUpdated', { title: form.title }))
-      router.replace(returnTo)
+      router.replace(safeReturnTo)
     } catch {
       setErrorMessage(t('error.updateItem'))
       showToast(t('error.updateItem'), 'error')
@@ -130,14 +135,14 @@ export default function EditItemPageForm({
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-white">{item.title}</h1>
         </div>
         <Link
-          href={returnTo}
+          href={safeReturnTo}
           className="glass-panel-soft rounded-xl px-4 py-2 text-sm font-medium text-slate-200 transition hover:border-blue-400/40 hover:text-white"
         >
           {t('common.cancel')}
         </Link>
       </div>
 
-      <MediaItemForm
+      <MediaItemForm metadataReadOnly typeLocked={typeLocked}
         coverFileName={coverFile?.name}
         errorMessage={translateError(locale, errorMessage)}
         form={form}

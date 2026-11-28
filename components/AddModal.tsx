@@ -10,6 +10,9 @@ import Link from 'next/link'
 import { createItemAction } from '../app/actions/items'
 import { uploadCoverFile } from '../lib/cover-upload'
 import { OPEN_ADD_MODAL_EVENT, type OpenAddModalDetail } from '../lib/add-modal-events'
+import { catalogCandidateToInput, selectBookEdition } from '../lib/catalog-view'
+import { parseIndependentWork } from '../lib/independent-work'
+import type { BookEdition } from '../lib/book-catalog-types'
 import type { CatalogSearchCandidate } from '../lib/catalog-types'
 import { t as translate, translateType } from '../lib/i18n'
 import { getProgressFieldLabels } from '../lib/media-form-labels'
@@ -68,6 +71,8 @@ export default function AddModal({
   const [existingItemId, setExistingItemId] = useState<string>()
   const [form, setForm] = useState<MediaItemInput>(initialFormState)
   const [selectedCatalogId, setSelectedCatalogId] = useState<string | undefined>()
+  const [selectedAnimeFormat, setSelectedAnimeFormat] = useState<CatalogSearchCandidate['animeFormat']>()
+  const [bookEdition, setBookEdition] = useState<BookEdition>()
   const [isOpen, setIsOpen] = useState(false)
   const [isQuickImporting, setIsQuickImporting] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -98,6 +103,8 @@ export default function AddModal({
     setExistingItemId(undefined)
     setForm(initialFormState)
     setSelectedCatalogId(undefined)
+    setSelectedAnimeFormat(undefined)
+    setBookEdition(undefined)
     setIsQuickImporting(false)
     setIsSubmitting(false)
     setIsTitleSearchLoading(false)
@@ -125,22 +132,27 @@ export default function AddModal({
   }
 
   function updateField<K extends keyof MediaItemInput>(field: K, value: MediaItemInput[K]) {
-    if (field === 'title' || field === 'type') { setSelectedCatalogId(undefined); setExistingItemId(undefined) }
+    if (field === 'type' || (field === 'title' && !parseIndependentWork(selectedCatalogId, form.type))) { setSelectedCatalogId(undefined); setSelectedAnimeFormat(undefined); setBookEdition(undefined); setExistingItemId(undefined) }
     setForm((current) => ({
       ...current,
       [field]: value,
     }))
   }
 
-  function applyCatalogCandidate(candidate: CatalogSearchCandidate) {
+  function applyCatalogCandidate(match: CatalogSearchCandidate) {
+    const edition = match.book?.exactIsbn ? match.book.editions[0] : undefined
+    const candidate = edition ? selectBookEdition(match, edition) : match
+    const draft = catalogCandidateToInput(candidate)
+    setBookEdition(candidate.bookEdition)
+    setSelectedAnimeFormat(candidate.type === 'Anime' ? candidate.animeFormat : undefined)
     setExistingItemId(undefined)
     setErrorMessage('')
     titleSearchSkipRef.current = true
     titleSearchRequestIdRef.current += 1
     setForm(current => ({
       ...current,
-      title: candidate.title, type: candidate.type, genres: candidate.genres,
-      imageUrl: candidate.imageUrl, totalProgress: candidate.totalProgress || current.totalProgress,
+      title: draft.title, type: draft.type, genres: draft.genres,
+      imageUrl: draft.imageUrl, totalProgress: candidate.bookEdition || candidate.type === 'Anime' ? draft.totalProgress : draft.totalProgress || current.totalProgress,
       externalRatingLabel: candidate.externalRatingLabel ?? '',
       externalRatingValue: typeof candidate.externalRatingValue === 'number' ? String(candidate.externalRatingValue) : '',
       status: getAllowedStatuses(candidate.type).some(status => status === current.status) ? current.status : candidate.status,
@@ -542,7 +554,16 @@ export default function AddModal({
         </details>
 
         {existingItemId && <Link href={`/items/${encodeURIComponent(existingItemId)}`} target="_blank" rel="noreferrer" prefetch={false} className="mx-4 mt-4 inline-flex min-h-11 items-center rounded-xl px-3 text-sm font-semibold text-blue-200 underline sm:mx-6">{t('smartImport.openExisting')}</Link>}
-        <MediaItemForm
+        {bookEdition ? <p role="status">{locale === 'ru' ? 'Издание' : 'Edition'}: {bookEdition.title} · {bookEdition.isbn13 ?? bookEdition.isbn10 ?? ''}</p> : null}
+      {selectedAnimeFormat === 'film' && form.type === 'Anime' ? <label className="mx-5 mb-3 flex min-h-12 items-center gap-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-100 sm:mx-6">
+        <input type="checkbox" checked={form.status === 'Completed' && form.progress === '1'} onChange={event => {
+          updateField('status', event.target.checked ? 'Completed' : 'Planning')
+          updateField('progress', event.target.checked ? '1' : '')
+          updateField('totalProgress', '1')
+        }} className="h-4 w-4 accent-emerald-400" />
+        {locale === 'ru' ? 'Отметить подтверждённый аниме-фильм просмотренным (1 из 1)' : 'Mark this verified anime movie watched (1 of 1)'}
+      </label> : null}
+      <MediaItemForm animeFormat={selectedAnimeFormat}
           coverFileName={coverFile?.name}
           errorMessage={translateError(locale, errorMessage)}
           form={form}

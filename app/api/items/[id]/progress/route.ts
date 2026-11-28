@@ -39,7 +39,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       // A Route Handler invalidates future visits without waiting for the Library's
       // recommendation providers to render before acknowledging a simple +1.
       try {
-        for (const path of ['/', '/library', '/stats', '/summary', `/items/${id}`, `/items/${id}/edit`, ...shelfDefinitions.map(shelf => `/shelves/${shelf.slug}`)]) revalidatePath(path)
+        for (const path of ['/', '/stats', '/summary', `/items/${id}`, `/items/${id}/edit`, ...shelfDefinitions.map(shelf => `/shelves/${shelf.slug}`)]) revalidatePath(path)
       } catch { console.warn('Progress saved; view invalidation unavailable.') }
     }
     return reply({ data: result.data }, result.data.outcome === 'conflict' ? 409 : 200)

@@ -4,13 +4,14 @@ import { render } from './render-with-locale'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ restoreBackupItemsAction: vi.fn(), restoreBackupCollectionsAction: vi.fn() }))
+vi.mock('../app/actions/backup-history', () => ({ restoreBackupHistoryAction: vi.fn() }))
 vi.mock('../app/actions/backup', () => mocks)
 vi.mock('../app/actions/backup-collections', () => mocks)
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('../components/ToastProvider', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
 import ImportBackupForm from '../components/ImportBackupForm'
 const row = { id: 'fixture', title: 'Fixture', type: 'Anime', status: 'Watching', progress: 5, total_progress: 12, notes: '  **Keep**\n' }
-beforeEach(() => mocks.restoreBackupItemsAction.mockResolvedValue({ success: true, restored: 1, skipped: 0, invalid: 0, failed: 0, usedExternalIdColumns: true }))
+beforeEach(() => mocks.restoreBackupItemsAction.mockResolvedValue({ success: true, error: null, restored: 1, skipped: 0, invalid: 0, failed: 0, usedExternalIdColumns: true }))
 afterEach(cleanup)
 function upload(value: unknown) {
   const file = new File(['fixture'], 'backup.json', { type: 'application/json' })
@@ -39,7 +40,7 @@ describe('backup preview validation', () => {
   it('previews v2 lists as opt-in and only sends selected items/lists after explicit restore', async () => {
     const id = '11111111-1111-4111-8111-111111111111'
     const list = { id: '22222222-2222-4222-8222-222222222222', name: 'Favorites', description: '  Keep description\n', item_ids: [id] }
-    mocks.restoreBackupCollectionsAction.mockResolvedValue({ success: true, restored: 1, skipped: 0, failed: 0, invalid: 0, usedExternalIdColumns: true, listsRestored: 1, listsSkipped: 0, listsFailed: 0, membershipsRestored: 1, membershipsSkipped: 0, membershipsFailed: 0, warnings: [] })
+    mocks.restoreBackupCollectionsAction.mockResolvedValue({ success: true, error: null, restored: 1, skipped: 0, failed: 0, invalid: 0, usedExternalIdColumns: true, listsRestored: 1, listsSkipped: 0, listsFailed: 0, membershipsRestored: 1, membershipsSkipped: 0, membershipsFailed: 0, warnings: [], operations: { lists: { selected:1, attempted:1, completed:1, failed:0, unresolved:0, notAttempted:0, skipped:0 }, memberships: { selected:1, attempted:1, completed:1, failed:0, unresolved:0, notAttempted:0, skipped:0 } } })
     render(<ImportBackupForm />); upload({ app: 'Media Vault', version: 2, items: [{ ...row, id }], lists: [list] })
     await screen.findByRole('checkbox', { name: 'Restore list Favorites' })
     expect((screen.getByRole('checkbox', { name: 'Restore list Favorites' }) as HTMLInputElement).checked).toBe(false)

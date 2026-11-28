@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
 import EditItemPageForm from '../../../../components/EditItemPageForm'
+import { getOwnedWorkLinks } from '../../../../lib/data/work-links'
 import { getItemById } from '../../../../lib/data/items'
 import { toMediaItem } from '../../../../lib/media'
 
@@ -18,7 +19,7 @@ export async function generateMetadata(
   const locale = await getRequestLocale()
 
   const { id } = await props.params
-  const { data: item } = await getItemById(id)
+  const { data: item } = await getItemById(id, 'edit')
 
   if (!item) {
     return {
@@ -37,12 +38,13 @@ export default async function EditItemPage(props: PageProps<'/items/[id]/edit'>)
 
   const { id } = await props.params
   const searchParams = await props.searchParams
-  const { data: item, error } = await getItemById(id)
+  const { data: item, error } = await getItemById(id, 'edit')
 
   if (error || !item) {
     notFound()
   }
 
+  const workLinks = await getOwnedWorkLinks()
   const returnTo =
     typeof searchParams.returnTo === 'string' && searchParams.returnTo.startsWith('/')
       ? searchParams.returnTo
@@ -57,7 +59,7 @@ export default async function EditItemPage(props: PageProps<'/items/[id]/edit'>)
         > {ui(locale, "Back")} </Link>
       </div>
 
-      <EditItemPageForm item={toMediaItem(item)} returnTo={returnTo} />
+      <EditItemPageForm typeLocked={workLinks.links.some(link => link.itemId === id)} item={toMediaItem(item)} returnTo={returnTo} />
     </main>
   )
 }

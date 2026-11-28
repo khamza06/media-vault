@@ -14,6 +14,7 @@ import ItemQuickEditPanel from '../../../components/ItemQuickEditPanel'
 import ItemProviderPanel from '../../../components/ItemProviderPanel'
 import { getProviderReference } from '../../../lib/provider-details'
 import AddToListButton from '../../../components/lists/AddToListButton'
+import { getOwnedAnimeFormat } from '../../../lib/catalog-anime-identity'
 import { getItemById } from '../../../lib/data/items'
 import { getCustomLists } from '../../../lib/data/lists'
 import { formatProgressValue, toMediaItem, type MediaItem, type MediaItemRecord } from '../../../lib/media'
@@ -58,6 +59,7 @@ export default async function ItemDetailsPage(props: PageProps<'/items/[id]'>) {
       }).format(new Date(item.created_at))
     : ui(locale, 'Unknown')
   const mediaItem = toMediaItem(item as MediaItemRecord)
+  const animeFormat = item.type === 'Anime' ? await getOwnedAnimeFormat(item.id) : undefined
   const safeReturnTo = getSafeReturnTo(searchParams.returnTo)
   const backParam =
     typeof searchParams.back === 'string' && searchParams.back.length > 0 ? searchParams.back : null
@@ -147,7 +149,7 @@ export default async function ItemDetailsPage(props: PageProps<'/items/[id]'>) {
           </div>
 
         <div className="order-3 min-w-0 space-y-4 lg:col-start-2 lg:row-start-2">
-          <ItemQuickEditPanel key={mediaItem.id} item={mediaItem} />
+          <ItemQuickEditPanel animeFormat={animeFormat} key={mediaItem.id} item={mediaItem} />
           <ItemProviderPanel key={`provider-${mediaItem.id}`} itemId={mediaItem.id} supported={Boolean(getProviderReference(mediaItem))} />
 
           {mediaItem.genres.length > 0 ? (

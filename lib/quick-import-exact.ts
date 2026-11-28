@@ -1,6 +1,7 @@
+import { providerRequest as fetch, assertProviderAccess } from './provider-policy'
 import 'server-only'
 import type { CatalogSearchCandidate } from './catalog-types'
-import { getTmdbCandidateById, searchAniListCandidates } from './catalog-search'
+import { findTmdbExternalId, getTmdbCandidateById, searchAniListCandidates } from './catalog-search'
 
 export function exactProviderReference(url: URL) {
   const host = url.hostname.toLowerCase().replace(/^www\./, '')
@@ -14,7 +15,7 @@ export function exactProviderReference(url: URL) {
 }
 
 async function providerJson(url: string, signal: AbortSignal) {
-  const response = await fetch(url, { cache: 'no-store', signal, redirect: 'error', headers: { Accept: 'application/json', 'User-Agent': 'MediaVault/1.0' } })
+  const response = await fetch(url, { cache: 'no-store', signal, redirect: 'error', headers: { Accept: 'application/json', 'User-Agent': 'MediaVault/1.0' } }, 'exact-lookup')
   if (!response.ok) throw new Error('Exact lookup unavailable')
   const reader = response.body?.getReader()
   if (!reader) throw new Error('Exact lookup unavailable')
@@ -28,6 +29,7 @@ export async function resolveExactProviderUrl(url: URL, signal: AbortSignal, met
   const reference = exactProviderReference(url)
   if (!reference) return null
   const { provider, kind, id } = reference
+  assertProviderAccess(provider === 'imdb' ? 'tmdb' : provider, 'exact-lookup')
   if (provider !== 'imdb' && provider !== 'openlibrary' && (!Number.isSafeInteger(Number(id)) || Number(id) > 2147483647)) return []
   if (provider === 'anilist') return searchAniListCandidates([''], kind === 'anime' ? 'ANIME' : 'MANGA', { anilistId: Number(id), signal })
   if (provider === 'jikan') {
@@ -41,11 +43,10 @@ export async function resolveExactProviderUrl(url: URL, signal: AbortSignal, met
     return candidate ? [candidate] : []
   }
   if (provider === 'imdb') {
-    const key = process.env.TMDB_API_KEY ?? process.env.NEXT_PUBLIC_TMDB_API_KEY
-    if (!key) return []
-    const payload = await providerJson(`https://api.themoviedb.org/3/find/${id}?api_key=${encodeURIComponent(key)}&external_source=imdb_id`, signal)
-    const refs = [...(payload.movie_results ?? []).map((row: { id: number }) => ({ id: row.id, kind: 'movie' as const })), ...(payload.tv_results ?? []).map((row: { id: number }) => ({ id: row.id, kind: 'tv' as const }))].slice(0, 2)
-    return (await Promise.all(refs.map(row => getTmdbCandidateById(row.id, row.kind, metadataLanguage, signal)))).filter((row): row is CatalogSearchCandidate => row !== null)
+    const match = await findTmdbExternalId(id, signal)
+    if (!match) return []
+    const candidate = await getTmdbCandidateById(match.id, match.mediaType, metadataLanguage, signal)
+    return candidate ? [candidate] : []
   }
   if (provider === 'openlibrary') {
     let work = `/works/${id}`

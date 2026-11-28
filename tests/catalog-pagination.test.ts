@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
+const discoveryMock = vi.hoisted(() => vi.fn())
+vi.mock('../lib/catalog-discovery', () => ({ searchCatalogDiscovery: discoveryMock }))
 import { searchAniListCandidates, searchCatalogPage } from '../lib/catalog-search'
+const toUrl = (input: RequestInfo | URL) => new URL(input instanceof Request ? input.url : input)
 
 beforeEach(() => {
   vi.spyOn(console, 'info').mockImplementation(() => {})
@@ -10,90 +13,60 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 describe('catalog pagination', () => {
-  it('uses AniList pages of 20, preserving same-title different-ID works', async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { variables: { page: number; perPage: number } }
-      expect(body.variables.perPage).toBe(20)
-      expect(body.variables).not.toHaveProperty('country')
-      expect(JSON.parse(String(init?.body)).query).not.toContain('countryOfOrigin:')
-      const media = Array.from({ length: 20 }, (_, index) => ({ id: (body.variables.page - 1) * 20 + index + 1, title: { english: 'Fixture' }, type: 'ANIME', averageScore: 83 }))
-      return Response.json({ data: { Page: { media, pageInfo: { hasNextPage: body.variables.page === 1 } } } })
+  it('routes explicit local pages without calling a provider or network transport', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchMock)
+    const page = { data: [], provider: 'Local', page: 2, hasMore: false }
+    discoveryMock.mockResolvedValueOnce(page)
+    expect(await searchCatalogPage('Fixture', 'anime', 'en', 'local', 2)).toEqual(page)
+    expect(discoveryMock).toHaveBeenCalledWith('Fixture', 'anime', 2, 20, 'en')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+  it('denies AniList full search before transport or cache lookup', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(searchCatalogPage('Fixture', 'anime', 'en')).rejects.toMatchObject({ code: 'provider-policy-disabled', provider: 'anilist' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('denies small AniList resolver searches before transport', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(searchAniListCandidates(['Fixture'], 'ANIME')).rejects.toMatchObject({ code: 'provider-policy-disabled' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('searches a TMDB page through the server bearer transport', async () => {
+    vi.stubEnv('TMDB_READ_ACCESS_TOKEN', 'fixture-token')
+    const fetchMock = vi.fn<typeof fetch>(async input => {
+      const path = toUrl(input).pathname
+      if (path === '/3/configuration') return Response.json({ images: { secure_base_url: 'https://image.tmdb.org/t/p/' } })
+      return Response.json(path.startsWith('/3/genre/') ? { genres: [] } : { page: 2, total_pages: 3, results: [] })
     })
     vi.stubGlobal('fetch', fetchMock)
-    const first = await searchCatalogPage('Fixture', 'anime', 'en')
-    const next = await searchCatalogPage('Fixture', 'anime', 'en', 'primary', 2)
-    expect(first.data).toHaveLength(20)
-    expect(next.data).toHaveLength(20)
-    expect(first.hasMore).toBe(true)
-    expect(next.hasMore).toBe(false)
-    expect(new Set([...first.data, ...next.data].map((item) => item.id)).size).toBe(40)
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const result = await searchCatalogPage('Fixture', 'movie', 'en', 'tmdb', 2)
+    expect(result).toMatchObject({ data: [], page: 2, hasMore: true, provider: 'TMDB' })
+    expect(fetchMock).toHaveBeenCalled()
   })
 
-  it('keeps the small default resolver query size unchanged', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { variables: { perPage: number } }
-      expect(body.variables.perPage).toBe(5)
-      return Response.json({ data: { Page: { media: [] } } })
-    }))
-    await searchAniListCandidates(['Fixture'], 'ANIME')
-  })
-
-  it('does not fetch TMDB details for every result in a full page', async () => {
-    vi.stubEnv('NEXT_PUBLIC_TMDB_API_KEY', 'fixture-key-not-real')
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input))
-      if (url.pathname.includes('/genre/')) return Response.json({ genres: [{ id: 1, name: 'Action' }] })
-      expect(url.pathname).toBe('/3/search/movie')
-      expect(url.searchParams.get('page')).toBe('2')
-      return Response.json({ page: 2, total_pages: 3, results: Array.from({ length: 20 }, (_, index) => ({ id: index + 1, title: `Fixture ${index}`, genre_ids: [1], overview: 'Synopsis', vote_average: 8.3 })) })
-    })
+  it.each(['jikan', 'kitsu', 'shikimori'] as const)('denies %s full search before transport', async provider => {
+    const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
-    const result = await searchCatalogPage('Fixture', 'movie', 'en', 'primary', 2)
-    expect(result.data).toHaveLength(20)
-    expect(result.hasMore).toBe(true)
-    expect(result.data[0]).toMatchObject({ description: 'Synopsis', externalRatingValue: 8.3 })
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await expect(searchCatalogPage('Fixture', 'manga', 'en', provider, 3)).rejects.toMatchObject({ code: 'provider-policy-disabled' })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('queries only the explicitly selected fallback provider and reads its page info', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input))
-      expect(url.hostname).toBe('api.jikan.moe')
-      expect(url.searchParams.get('page')).toBe('3')
-      expect(url.searchParams.get('limit')).toBe('20')
-      expect(url.searchParams.get('sfw')).toBe('true')
-      return Response.json({ pagination: { has_next_page: true }, data: [{ mal_id: 1, title: 'Fixture', synopsis: 'Synopsis' }] })
-    })
+  it('denies Open Library search before transport', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
-    expect(await searchCatalogPage('Fixture', 'manga', 'en', 'jikan', 3)).toMatchObject({ provider: 'Jikan', hasMore: true })
-    expect(fetchMock).toHaveBeenCalledOnce()
+    await expect(searchCatalogPage('Fixture', 'book', 'en', 'primary', 3)).rejects.toMatchObject({ code: 'provider-policy-disabled', provider: 'openlibrary' })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('uses Kitsu offsets and does not hide later pages after filtering an adult result', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = new URL(String(input))
-      expect(url.searchParams.get('page[offset]')).toBe('20')
-      return Response.json({ links: { next: 'https://kitsu.io/next' }, data: [{ id: '1', attributes: { canonicalTitle: 'Filtered fixture', nsfw: true } }] })
-    }))
-    expect(await searchCatalogPage('Fixture', 'manga', 'en', 'kitsu', 2)).toMatchObject({ data: [], hasMore: true })
-  })
-
-  it('uses Open Library total counts for its last page', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      expect(new URL(String(input)).searchParams.get('page')).toBe('3')
-      return Response.json({ numFound: 41, start: 40, docs: [{ key: '/works/fixture', title: 'Fixture book' }] })
-    }))
-    expect(await searchCatalogPage('Fixture', 'book', 'en', 'primary', 3)).toMatchObject({ hasMore: false, provider: 'OpenLibrary' })
-  })
-
-  it('does not silently turn fallback provider errors into empty full-search results', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ message: 'Rate limited' }, { status: 429 })))
-    await expect(searchCatalogPage('Fixture', 'anime', 'en', 'jikan')).rejects.toMatchObject({ provider: 'Jikan', status: 429 })
-  })
-
-  it('reports an invalid provider response instead of returning an empty array', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('not json', { status: 200 })))
-    await expect(searchCatalogPage('Fixture', 'anime', 'en')).rejects.toMatchObject({ provider: 'AniList' })
+  it('denies the former AniList default before inspecting any response', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(searchCatalogPage('Fixture', 'anime', 'en')).rejects.toMatchObject({ code: 'provider-policy-disabled' })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

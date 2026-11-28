@@ -45,10 +45,12 @@ describe('item data identity', () => {
     await createItem(input)
     expect(mocks.insert.mock.calls[0][0]).not.toHaveProperty('external_source')
   })
-  it('keeps identity in the older progress-timestamp schema fallback', async () => {
+  it('fails closed without a lossy insert fallback on the older progress-timestamp schema', async () => {
     mocks.single.mockResolvedValueOnce({ data: null, error: { message: 'column last_progress_at does not exist' } })
-    await createItem(input, { source: 'tmdb', id: '1' })
-    expect(mocks.insert.mock.calls[1][0]).toMatchObject({ external_source: 'tmdb', external_id: '1', user_id: 'owner', notes: '  **Notes**\n' })
+    const result = await createItem(input, { source: 'tmdb', id: '1' })
+    expect(result.error).toBeTruthy()
+    expect(mocks.insert).toHaveBeenCalledTimes(1)
+    expect(mocks.insert.mock.calls[0][0]).toMatchObject({ external_source: 'tmdb', external_id: '1', user_id: 'owner', notes: '  **Notes**\n' })
   })
   it('loads source IDs on detail pages with owner-scoped filters', async () => {
     await getItemById('item')

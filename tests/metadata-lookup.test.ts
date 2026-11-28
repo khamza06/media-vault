@@ -3,74 +3,36 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
 import { findAniListImportMetadata } from '../lib/anilist-import-enrichment'
 import { getTmdbCandidateById } from '../lib/catalog-search'
+const toUrl = (input: RequestInfo | URL) => new URL(input instanceof Request ? input.url : input)
 
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
-beforeEach(() => vi.stubEnv('NEXT_PUBLIC_TMDB_API_KEY', 'fixture-key-not-real'))
+beforeEach(() => vi.stubEnv('TMDB_READ_ACCESS_TOKEN', 'fixture-token-not-real'))
 
-describe('AniList metadata identity', () => {
-  it('uses the stored AniList ID, even if the local title was renamed', async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { query: string; variables: unknown }
-      expect(body.query).toContain('Media(id: $id')
-      expect(body.variables).toEqual({ id: 20, type: 'ANIME' })
-      return Response.json({ data: { Media: { id: 20, type: 'ANIME', averageScore: 83, title: { english: 'Provider title' }, episodes: 12 } } })
-    })
+describe('AniList metadata access policy', () => {
+  it.each([
+    ['stored ID', { anilistId: '20', strictTitleMatch: true }],
+    ['MAL bridge', { malId: '1', strictTitleMatch: true }],
+    ['title search', { strictTitleMatch: true }],
+  ])('denies %s metadata lookup before transport', async (_label, options) => {
+    const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
-    expect(await findAniListImportMetadata('Renamed locally', 'Anime', { anilistId: '20', strictTitleMatch: true }))
-      .toMatchObject({ externalRatingLabel: 'AniList', externalRatingValue: 8.3, imageUrl: null, totalProgress: 12, source: 'anilist-id' })
-    expect(fetchMock).toHaveBeenCalledOnce()
-  })
-
-  it('does not replace a known ID with a title match during a provider outage', async () => {
-    const fetchMock = vi.fn(async () => Response.json({}, { status: 503 }))
-    vi.stubGlobal('fetch', fetchMock)
-    expect(await findAniListImportMetadata('Fixture', 'Anime', { anilistId: '20', strictTitleMatch: true })).toBeNull()
-    expect(fetchMock).toHaveBeenCalledOnce()
-  })
-
-  it('skips ambiguous exact titles when no stable ID is available', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { Page: { media: [
-      { id: 1, title: { english: 'Fixture' }, averageScore: 80 },
-      { id: 2, title: { english: 'Fixture' }, averageScore: 90 },
-    ] } } })))
-    expect(await findAniListImportMetadata('Fixture', 'Anime', { strictTitleMatch: true })).toBeNull()
-  })
-
-  it('does not use a loosely similar sequel for metadata refresh', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { Page: { media: [
-      { id: 1, title: { english: 'Fixture Season 2' }, averageScore: 80, coverImage: { large: 'https://example.com/sequel.png' } },
-    ] } } })))
-    expect(await findAniListImportMetadata('Fixture', 'Anime', { strictTitleMatch: true })).toBeNull()
-  })
-
-  it('keeps an official rating from an exact MAL ID even without a cover', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { Media: { id: 20, idMal: 1, averageScore: 8, type: 'ANIME' } } })))
-    expect(await findAniListImportMetadata('Fixture', 'Anime', { malId: '1', strictTitleMatch: true }))
-      .toMatchObject({ externalRatingValue: 0.8, source: 'anilist-mal-id' })
+    await expect(findAniListImportMetadata('Fixture', 'Anime', options)).rejects.toMatchObject({ code: 'provider-policy-disabled', provider: 'anilist' })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 
 describe('TMDB metadata identity', () => {
-  it('loads one movie detail endpoint, without a title search or genre-list request', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      expect(new URL(String(input)).pathname).toBe('/3/movie/27205')
-      return Response.json({ title: 'Inception', vote_average: 8.36, poster_path: '/fixture.jpg', genres: [{ id: 1, name: 'Action' }], release_date: '2010-07-16' })
-    })
+  it('loads a TMDB ID using the server bearer token', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async input => toUrl(input).pathname === '/3/configuration'
+      ? Response.json({ images: { secure_base_url: 'https://image.tmdb.org/t/p/' } })
+      : Response.json({ id: 27205, title: 'Inception', original_title: 'Inception', vote_average: 8.4, release_date: '2010-07-16' }))
     vi.stubGlobal('fetch', fetchMock)
-    expect(await getTmdbCandidateById(27205, 'movie')).toMatchObject({ title: 'Inception', type: 'Movie', externalRatingValue: 8.4, totalProgress: '1' })
-    expect(fetchMock).toHaveBeenCalledOnce()
-  })
-
-  it('uses TV details and episode totals for series', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ name: 'Fixture series', vote_average: 8.5, number_of_episodes: 62 })))
-    expect(await getTmdbCandidateById(1396, 'tv')).toMatchObject({ type: 'TV Series', totalProgress: '62', externalRatingValue: 8.5 })
-  })
-
-  it('returns unavailable metadata on a failed provider response', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 404 })))
-    expect(await getTmdbCandidateById(123, 'movie')).toBeNull()
+    await expect(getTmdbCandidateById(27205, 'movie')).resolves.toMatchObject({ id: 'tmdb:movie:27205', title: 'Inception' })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const [, init] = fetchMock.mock.calls[1]
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fixture-token-not-real')
   })
 })

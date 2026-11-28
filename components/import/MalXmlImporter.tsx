@@ -1,4 +1,5 @@
 'use client'
+import { providerAccessAllowed } from '../../lib/provider-capabilities'
 import LocalizedFileInput from '../ui/LocalizedFileInput'
 import { translateError } from '../../lib/ui-i18n'
 
@@ -379,6 +380,7 @@ export default function MalXmlImporter({
   }
 
   async function handleFillMissingCovers() {
+    if (!providerAccessAllowed('anilist', 'enrichment')) return
     if (isFillingCovers) {
       return
     }
@@ -528,6 +530,7 @@ export default function MalXmlImporter({
 
   return (
     <div className="space-y-5">
+      {!providerAccessAllowed('anilist', 'enrichment') ? <p role="status">{locale === 'ru' ? 'Автоматическое дополнение обложек недоступно. Импорт XML работает; личные обложки можно загрузить вручную.' : 'Automatic cover enrichment is unavailable by policy. XML import still works; upload your own private cover files when needed.'}</p> : null}
       <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
         <label className="block text-sm font-semibold text-slate-100" htmlFor="mal-xml-file"> {ui(locale, "MyAnimeList XML export")} </label>
         <p className="mt-2 text-sm leading-6 text-slate-400"> {ui(locale, "Choose your MyAnimeList XML export file to preview your library before importing.")} </p>
@@ -550,7 +553,7 @@ export default function MalXmlImporter({
             <button
               type="button"
               onClick={() => void handleFillMissingCovers()}
-              disabled={isFillingCovers}
+              disabled={isFillingCovers || !providerAccessAllowed('anilist', 'enrichment')}
               className="min-h-12 rounded-xl border border-blue-400/20 bg-blue-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:border-slate-800 disabled:bg-slate-900 disabled:text-slate-500"
             >
               {isFillingCovers ? ui(locale, "Filling covers...") : ui(locale, "Fill missing covers")}

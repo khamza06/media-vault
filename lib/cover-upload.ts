@@ -11,7 +11,7 @@ export async function uploadCoverFile(file: File) {
   const { supabaseBrowser } = await import('./supabase/client')
   const { path, token, url } = prepared.data
   const uploaded = await supabaseBrowser.storage.from(MEDIA_COVERS_BUCKET)
-    .uploadToSignedUrl(path, token, file, { contentType: file.type, cacheControl: '3600' })
+    .uploadToSignedUrl(path, token, file, { contentType: file.type, cacheControl: '0' })
   return uploaded.error
     ? { success: false, error: getCoverUploadErrorMessage(uploaded.error.message), url: null }
     : { success: true, error: null, url }

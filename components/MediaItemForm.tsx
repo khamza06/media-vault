@@ -13,6 +13,7 @@ import {
   getDefaultStatus,
   formatExternalRatingValue,
   mediaTypes,
+  usesChapterProgress,
   type MediaItemInput,
 } from '../lib/media'
 import { translateStatus, translateType } from '../lib/i18n'
@@ -23,6 +24,9 @@ import ActionFeedback from './ui/ActionFeedback'
 import { validateCoverFile } from '../lib/storage'
 
 type MediaItemFormProps = {
+  animeFormat?: 'film' | 'series' | 'season'
+  metadataReadOnly?: boolean
+  typeLocked?: boolean
   coverFileName?: string
   errorMessage: string
   form: MediaItemInput
@@ -40,6 +44,9 @@ type MediaItemFormProps = {
 }
 
 export default function MediaItemForm({
+  animeFormat,
+  typeLocked = false,
+  metadataReadOnly = false,
   coverFileName,
   errorMessage,
   form,
@@ -67,7 +74,9 @@ export default function MediaItemForm({
   const statusSelectOptions = hasSelectedType
     ? statusOptions.map((status) => ({ label: translateStatus(locale, status), value: status }))
     : [{ label: t('form.selectType'), value: '' }]
-  const progressLabels = getProgressFieldLabels(locale, form.type)
+  const progressLabels = form.type === 'Anime' && animeFormat === 'film'
+    ? { current: locale === 'ru' ? 'Просмотрено' : 'Watched', total: locale === 'ru' ? 'Всего просмотров' : 'Total watches' }
+    : getProgressFieldLabels(locale, form.type)
 
   function getCandidateRatingCopy(candidate: CatalogSearchCandidate) {
     if (!candidate.externalRatingLabel || typeof candidate.externalRatingValue !== 'number') {
@@ -101,6 +110,7 @@ export default function MediaItemForm({
             onValueChange={(value) => {
               const nextType = value
               onChange('type', nextType)
+              if (!usesChapterProgress(nextType)) onChange('volumeProgress', undefined)
 
               if (!nextType) {
                 onChange('status', '')
@@ -113,7 +123,7 @@ export default function MediaItemForm({
             }}
             options={typeSelectOptions}
             className="glass-panel-soft min-h-12 w-full rounded-2xl px-4 py-3 text-base text-white outline-none transition focus:border-blue-400/40"
-            disabled={isSubmitting}
+            disabled={isSubmitting || typeLocked}
           />
         </label>
 
@@ -134,6 +144,16 @@ export default function MediaItemForm({
           />
         </label>
       </div>
+
+      {usesChapterProgress(form.type) ? (
+        <label className="block">
+          <span className="mb-2 block text-sm font-medium text-slate-200">{locale === 'ru' ? 'Прочитано томов' : 'Volumes read'}</span>
+          <input type="number" min="0" step="1" value={form.volumeProgress ?? ''}
+            onChange={(event) => onChange('volumeProgress', event.target.value)}
+            className="glass-panel-soft min-h-12 w-full rounded-2xl px-4 py-3 text-base text-white outline-none transition focus:border-blue-400/40"
+            placeholder="0" disabled={isSubmitting}/>
+        </label>
+      ) : null}
 
       <label className="block">
         <span className="mb-2 block text-sm font-medium text-slate-200">{t('form.title')}</span>
@@ -221,11 +241,15 @@ export default function MediaItemForm({
         <input
           type="text"
           value={form.genres}
+          aria-label={t('form.genres')}
+          readOnly={metadataReadOnly}
+          aria-describedby={metadataReadOnly ? 'legacy-genres-hint' : undefined}
           onChange={(event) => onChange('genres', event.target.value)}
           className="glass-panel-soft min-h-12 w-full rounded-2xl px-4 py-3 text-base text-white outline-none transition focus:border-blue-400/40"
           placeholder={ui(locale, "Action, Drama, Sci-Fi")}
           disabled={isSubmitting}
         />
+        {metadataReadOnly ? <span id="legacy-genres-hint" className="mt-2 block text-xs text-slate-400">{locale === 'ru' ? "Сохранённые жанры сохранены, но скрыты до проверки прав на метаданные. Это поле доступно только для чтения." : "Saved genres are retained, but hidden in normal views until field-level rights can be verified. This reference is read-only."}</span> : null}
         <span className="mt-2 block text-xs text-slate-500">{t('form.genreHint')}</span>
       </label>
 
@@ -253,8 +277,8 @@ export default function MediaItemForm({
             value={form.totalProgress}
             onChange={(event) => onChange('totalProgress', event.target.value)}
             className="glass-panel-soft min-h-12 w-full rounded-2xl px-4 py-3 text-base text-white outline-none transition focus:border-blue-400/40"
-            placeholder={form.type === 'Movie' ? '1' : '24'}
-            disabled={isSubmitting || form.type === 'Movie'}
+            placeholder={form.type === 'Movie' || (form.type === 'Anime' && animeFormat === 'film') ? '1' : '24'}
+            disabled={isSubmitting || form.type === 'Movie' || (form.type === 'Anime' && animeFormat === 'film')}
           />
         </label>
 
@@ -312,11 +336,15 @@ export default function MediaItemForm({
         <input
           type="url"
           value={form.imageUrl}
+          aria-label={t('form.coverImageUrl')}
+          readOnly={metadataReadOnly}
+          aria-describedby={metadataReadOnly ? 'legacy-cover-hint' : undefined}
           onChange={(event) => onChange('imageUrl', event.target.value)}
           className="glass-panel-soft min-h-12 w-full rounded-2xl px-4 py-3 text-base text-white outline-none transition focus:border-blue-400/40"
           placeholder="https://..."
           disabled={isSubmitting}
         />
+        {metadataReadOnly ? <span id="legacy-cover-hint" className="mt-2 block text-xs text-slate-400">{locale === 'ru' ? "Ссылки на внешние обложки сохранены, но скрыты. Ниже можно загрузить личную обложку." : "External cover references are retained but hidden; upload a private cover below."}</span> : null}
       </label>
 
       <label className="block">

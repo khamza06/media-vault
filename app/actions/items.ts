@@ -13,7 +13,10 @@ import {
 import { deleteOwnedCoverByPublicUrl } from '../../lib/data/storage'
 import {
   getAllowedStatuses,
+  MAX_MEDIA_NOTES_LENGTH,
   isMovieType,
+  isVolumeProgress,
+  usesChapterProgress,
   normalizeMediaItemInput,
   usesPageProgress,
   type MediaItemInput,
@@ -21,6 +24,8 @@ import {
 import { shelfDefinitions } from '../../lib/shelves'
 import { createSupabaseServerClient } from '../../lib/supabase/server'
 import { getCatalogIdentity } from '../../lib/catalog-identity'
+import { isAnimeMangaType, parseIndependentWork } from '../../lib/independent-work'
+import { animeWorkSaveTarget } from '../../lib/catalog-anime-identity'
 
 type ActionResult = {
   error: string | null
@@ -40,6 +45,7 @@ const MAX_BULK_DELETE_ITEMS = 500
 type QuickUpdateItemInput = {
   notes?: string
   progress?: number | null
+  volumeProgress?: number | null
   rating?: number | null
   status?: string
 }
@@ -48,6 +54,7 @@ type QuickUpdatePayload = {
   last_progress_at?: string | null
   notes?: string | null
   progress?: number
+  volume_progress?: number | null
   rating?: number | null
   status?: string
 }
@@ -58,6 +65,7 @@ async function revalidateVaultPaths(itemId?: string) {
 
   revalidatePath('/')
   revalidatePath('/backup')
+  revalidatePath('/discover')
   revalidatePath('/import')
   revalidatePath('/library')
   revalidatePath('/lists')
@@ -84,6 +92,28 @@ export async function createItemAction(input: MediaItemInput, catalogId?: string
     return { error: normalized.error ?? 'Invalid input.', success: false }
   }
 
+  const independent = parseIndependentWork(catalogId,input.type)
+  if (independent) {
+    const supabase = createSupabaseServerClient(user.accessToken)
+    let target = independent
+    if (isAnimeMangaType(independent.mediaType)) {
+      try {
+        const result = await animeWorkSaveTarget(supabase, user.id, independent)
+        if (result.alreadySaved) return { success: true, error: null, itemId: result.alreadySaved, alreadyExists: true }
+        target = result.target
+      } catch {
+        return { success: false, error: 'Could not verify this catalog identity. Try again or add the title manually.' }
+      }
+    }
+    const saved = await supabase.rpc('create_independent_item', {
+      p_item: normalized.data, p_source: target.source, p_work_id: target.id,
+    })
+    const row = Array.isArray(saved.data) ? saved.data[0] : null
+    if (saved.error || !row || typeof row.item_id !== 'string' || typeof row.already_exists !== 'boolean')
+      return { success:false, error:'Could not save the work association. Check the catalog identity migration, then retry. No manual duplicate was created.' }
+    await revalidateVaultPaths()
+    return { success:true,error:null,itemId:row.item_id,alreadyExists:row.already_exists }
+  }
   const identity = catalogId === undefined ? null : getCatalogIdentity(catalogId, input.type)
   if (catalogId !== undefined && !identity) return { error: 'This catalog selection is invalid. Select the title again.', success: false }
   if (identity) {
@@ -107,14 +137,17 @@ export async function createItemAction(input: MediaItemInput, catalogId?: string
 export async function updateItemAction(
   id: string,
   input: MediaItemInput,
-  previousImageUrl?: string | null
+  previousImageUrl?: string | null,
+  options?: { preserveChapterProgress?: boolean }
 ): Promise<ActionResult> {
   const normalized = normalizeMediaItemInput(input)
   if (normalized.error || !normalized.data) {
     return { error: normalized.error ?? 'Invalid input.', success: false }
   }
 
-  const result = await updateItem(id, normalized.data)
+  const result = options?.preserveChapterProgress === true
+    ? await updateItem(id, normalized.data, options)
+    : await updateItem(id, normalized.data)
   if (result.error) {
     return { error: result.error.message, success: false }
   }
@@ -303,6 +336,17 @@ export async function quickUpdateItemAction(
     return { error: 'Invalid item id.', success: false }
   }
 
+  // Server Actions accept untrusted serialized values despite TypeScript annotations.
+  if (!input || typeof input !== 'object' || Array.isArray(input)
+      || (input.status !== undefined && typeof input.status !== 'string')
+      || (input.notes !== undefined && typeof input.notes !== 'string')) {
+    return { error: 'Invalid item update. Status and notes must be text.', success: false }
+  }
+
+  if (input.notes !== undefined && Array.from(input.notes).length > MAX_MEDIA_NOTES_LENGTH) {
+    return { error: 'Notes must be 10,000 characters or fewer.', success: false }
+  }
+
   const user = await getCurrentUser()
 
   if (!user) {
@@ -353,6 +397,16 @@ export async function quickUpdateItemAction(
     }
   }
 
+  if (input.volumeProgress !== undefined) {
+    if (!usesChapterProgress(currentItem.type ?? '')) {
+      return { error: 'Volume progress applies to Manga, Manhwa and Manhua.', success: false }
+    }
+    if (input.volumeProgress !== null && !isVolumeProgress(input.volumeProgress)) {
+      return { error: 'Volumes read must be a whole number from 0 to 2,147,483,647.', success: false }
+    }
+    payload.volume_progress = input.volumeProgress
+  }
+
   if (input.progress !== undefined) {
     const progress = input.progress === null ? 0 : input.progress
 
@@ -391,26 +445,13 @@ export async function quickUpdateItemAction(
     return { error: null, success: true }
   }
 
-  let updateResult = await supabase
+  const updateResult = await supabase
     .from('items')
     .update(payload)
     .eq('id', itemId)
     .eq('user_id', user.id)
     .select('id')
     .maybeSingle()
-
-  if (updateResult.error && 'last_progress_at' in payload) {
-    const compatibilityPayload = { ...payload }
-    delete compatibilityPayload.last_progress_at
-
-    updateResult = await supabase
-      .from('items')
-      .update(compatibilityPayload)
-      .eq('id', itemId)
-      .eq('user_id', user.id)
-      .select('id')
-      .maybeSingle()
-  }
 
   if (updateResult.error) {
     return { error: updateResult.error.message, success: false }

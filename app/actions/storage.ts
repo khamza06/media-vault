@@ -11,10 +11,21 @@ export async function prepareCoverUploadAction(file: { size: number; type: strin
   const user = await requireCurrentUser()
   const error = file && typeof file.type === 'string' ? validateCoverFile(file) : 'Choose an image file first.'
   if (error) return { error, data: null }
+  const supabase = createSupabaseServerClient(user.accessToken)
+  // Fresh server-side attestation, never a client flag or a cached rollout claim.
+  // Missing migration, denied metadata access and malformed replies block signing.
+  try {
+    const readiness = await supabase.rpc('private_cover_upload_ready').abortSignal(AbortSignal.timeout(3000))
+    if (readiness.error || readiness.data !== true) {
+      return { error: 'Private cover uploads are temporarily unavailable. Your existing cover is unchanged.', data: null }
+    }
+  } catch {
+    return { error: 'Private cover uploads are temporarily unavailable. Your existing cover is unchanged.', data: null }
+  }
   const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' }[file.type]
   const path = `${user.id}/${Date.now()}-${randomUUID()}.${extension}`
-  const bucket = createSupabaseServerClient(user.accessToken).storage.from(MEDIA_COVERS_BUCKET)
+  const bucket = supabase.storage.from(MEDIA_COVERS_BUCKET)
   const signed = await bucket.createSignedUploadUrl(path, { upsert: false })
   if (signed.error || !signed.data) return { error: getCoverUploadErrorMessage(signed.error?.message), data: null }
-  return { error: null, data: { path, token: signed.data.token, url: bucket.getPublicUrl(path).data.publicUrl } }
+  return { error: null, data: { path, token: signed.data.token, url: `private-cover:${path}` } }
 }

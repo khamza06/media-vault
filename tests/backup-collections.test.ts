@@ -34,10 +34,10 @@ describe('backup v2 contract and ID mapping', () => {
     expect(parseBackupCollections({ app: 'Media Vault', version: 2, items: [], lists: [list] }, false).error).toBeNull()
     expect(planBackupMemberships(list, new Map())).toEqual({ itemIds: [], skipped: 1 })
   })
-  it('maps exact IDs before normalized title, and never uses the old item ID as a target', () => {
+  it('refuses remapping by provider ID or title without the original UUID', () => {
     const owned = [{ ...item, id: newId, title: 'Renamed locally' }, { ...item, id: otherId, external_id: null, external_source: null }]
-    expect(mapBackupItemIds([item], owned).get(oldId)).toBe(newId)
-    expect(mapBackupItemIds([item], [{ ...owned[1], title: ' fixture ' }]).get(oldId)).toBe(otherId)
+    expect(mapBackupItemIds([item], owned).get(oldId)).toBeUndefined()
+    expect(mapBackupItemIds([item], [{ ...owned[1], title: ' fixture ' }]).get(oldId)).toBeUndefined()
   })
   it('does not guess ambiguous or conflicting same-title work identities', () => {
     expect(mapBackupItemIds([item], [{ ...item, id: newId }, { ...item, id: otherId }]).size).toBe(0)
@@ -45,12 +45,12 @@ describe('backup v2 contract and ID mapping', () => {
     expect(mapBackupItemIds([item], [{ ...item, id: newId, external_source: 'myanimelist' }]).size).toBe(0)
     expect(mapBackupItemIds([item], [{ ...item, id: newId, external_source: null }, { ...item, id: otherId, external_source: null }]).size).toBe(0)
   })
-  it('maps two same-title works to their distinct restored IDs for list membership', () => {
+  it('does not attach two source UUIDs to unrelated target UUIDs', () => {
     const second = { ...item, id: otherId, external_id: '99' }
     const secondNewId = '55555555-5555-4555-8555-555555555555'
     const mapped = mapBackupItemIds([item, second], [{ ...item, id: newId }, { ...second, id: secondNewId }])
-    expect(mapped.get(oldId)).toBe(newId)
-    expect(mapped.get(otherId)).toBe(secondNewId)
+    expect(mapped.get(oldId)).toBeUndefined()
+    expect(mapped.get(otherId)).toBeUndefined()
   })
   it('deduplicates aliases and counts unselected/unresolved links without mutating the backup', () => {
     const input = { ...list, item_ids: [oldId, otherId, newId] }

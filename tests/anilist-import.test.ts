@@ -1,3 +1,4 @@
+vi.mock('server-only', () => ({}))
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ getCurrentUser: vi.fn(), from: vi.fn(), insert: vi.fn(), eq: vi.fn(), revalidatePath: vi.fn(), findAniListImportMetadata: vi.fn() }))
@@ -25,35 +26,13 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-describe('AniList preview', () => {
-  it('requests a defined score format, notes and dates in exactly two calls', async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { query: string; variables: { type: string } }
-      expect(body.query).toContain('score(format: POINT_10_DECIMAL)')
-      expect(body.query).toContain('notes')
-      expect(body.query).toContain('startedAt')
-      const entry = { status: 'REPEATING', score: 7.5, progress: 5, notes, startedAt: { year: 2024, month: 2, day: 29 }, completedAt: { year: 2024, month: null, day: null }, media: { id: body.variables.type === 'ANIME' ? 20 : 21, type: body.variables.type, title: { english: 'Fixture', romaji: 'Fallback' }, averageScore: 8, countryOfOrigin: 'JP' } }
-      return Response.json({ data: { MediaListCollection: { lists: [{ entries: [entry] }] } } })
-    })
-    vi.stubGlobal('fetch', fetchMock)
-    const result = await fetchAniListLibraryByUsername('fixture-user')
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(result.candidates).toHaveLength(2)
-    expect(result.candidates[0]).toMatchObject({ notes, started_at: '2024-02-29', completed_at: null, rating: 8, external_score: 0.8, status: 'Re-Watching' })
-    expect(result.candidates[1].status).toBe('Reading')
-    expect(mocks.insert).not.toHaveBeenCalled()
-  })
-
-  it('returns partial results with a warning when one collection fails', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { variables: { type: string } }
-      return body.variables.type === 'ANIME'
-        ? Response.json({ data: { MediaListCollection: { lists: [{ entries: [{ media: { id: 20, type: 'ANIME', title: { romaji: 'Fixture' } } }] }] } } })
-        : Response.json({ errors: [{ message: 'Private list' }] }, { status: 403 })
-    }))
-    const result = await fetchAniListLibraryByUsername('fixture-user')
-    expect(result.candidates).toHaveLength(1)
-    expect(result.warning).toContain('Partial')
+describe('AniList username import disabled', () => {
+  it('returns policy denial without network or database access', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    expect(await fetchAniListLibraryByUsername('fixture-user')).toMatchObject({ candidates: [], error: expect.stringContaining('disabled by provider policy') })
+    expect(fetch).not.toHaveBeenCalled()
+    expect(mocks.from).not.toHaveBeenCalled()
   })
 })
 
@@ -93,9 +72,10 @@ describe('AniList selected import', () => {
     expect(mocks.from).not.toHaveBeenCalled()
   })
 
-  it('preserves separate MAL source tags, URLs and notes', async () => {
+  it('preserves separate MAL source tags, URLs and notes without enrichment', async () => {
     const result = await importMyAnimeListItems([{ title: 'MAL fixture', type: 'anime', external_source: 'myanimelist', external_id: '1', notes, progress: 3 }])
     expect(result.imported).toBe(1)
+    expect(mocks.findAniListImportMetadata).not.toHaveBeenCalled()
     expect(mocks.insert).toHaveBeenCalledWith([expect.objectContaining({ external_source: 'myanimelist', external_id: '1', external_url: 'https://myanimelist.net/anime/1', notes, progress: 3 })])
   })
   it('keeps distinct same-title MAL works and distinguishes anime/manga IDs', async () => {
@@ -122,5 +102,73 @@ describe('AniList selected import', () => {
     const row = mocks.insert.mock.calls[0][0][0] as Record<string, unknown>
     expect(row).toMatchObject({ notes, progress: 7, type: 'Manga', user_id: 'fixture-owner' })
     expect(row).not.toHaveProperty('external_source')
+  })
+
+  it('rejects invalid nonempty CSV numbers at the server boundary while retaining valid and empty rows', async () => {
+    mocks.insert.mockReturnValue({ select: async () => ({ data: [{ id: 'one' }, { id: 'two' }], error: null }) })
+    const result = await importCsvItems([
+      { title: 'Invalid rating', type: 'book', rating: 'oops' } as never,
+      { title: 'Invalid progress', type: 'book', progress: 'three' } as never,
+      { title: 'Overflow', type: 'book', progress: 2147483648, notes: '' },
+      { title: 'Valid', type: 'book', rating: 10, progress: 0, notes },
+      { title: 'Empty', type: 'book', rating: null, progress: null, notes: '' },
+    ])
+    expect(result).toMatchObject({ imported: 2, invalid: 3, skipped: 3, failed: 0 })
+    const rows = mocks.insert.mock.calls[0][0]
+    expect(rows).toHaveLength(2)
+    expect(rows).toEqual([
+      expect.objectContaining({ title: 'Valid', rating: 10, progress: 0, notes, user_id: 'fixture-owner' }),
+      expect.objectContaining({ title: 'Empty', rating: null, progress: 0, user_id: 'fixture-owner' }),
+    ])
+  })
+})
+
+describe('MAL runtime validation', () => {
+  it.each([null, { title: 'Invalid', type: 'anime', external_source: 'myanimelist', status: 42 }])('rejects malformed candidate %j without throwing', async value => {
+    await expect(importMyAnimeListItems([value] as never)).resolves.toMatchObject({ imported: 0, failed: 1, skipped: 0, error: expect.stringContaining('No valid') })
+    expect(mocks.insert).not.toHaveBeenCalled()
+  })
+})
+
+describe('MAL bounded import regressions', () => {
+  const mal = { title: 'Fixture', type: 'anime' as const, external_source: 'myanimelist' as const, external_id: '20', notes }
+
+  it('accounts for mixed malformed selections and only inserts valid rows', async () => {
+    const invalid = [null, [], 'bad', 42, { ...mal, status: 42 }, { ...mal, progress: {} }, { ...mal, notes: [] }]
+    await expect(importMyAnimeListItems([...invalid, mal] as never)).resolves.toMatchObject({ imported: 1, skipped: invalid.length, failed: 0, error: null })
+    expect(mocks.insert).toHaveBeenCalledWith([expect.objectContaining({ user_id: 'fixture-owner', notes })])
+    expect(mocks.findAniListImportMetadata).not.toHaveBeenCalled()
+  })
+
+  it.each(['anime', 'manga'] as const)('preserves %s notes, URL and normalization', async type => {
+    const url = `https://myanimelist.net/${type}/20/Fixture`
+    expect(await importMyAnimeListItems([{ ...mal, type, external_url: url, status: type === 'anime' ? 'WATCHING' : 'reading', rating: 8, progress: 3 }])).toMatchObject({ imported: 1, failed: 0 })
+    expect(mocks.insert).toHaveBeenCalledWith([expect.objectContaining({ notes, external_url: url, rating: 8, progress: 3, status: type === 'anime' ? 'Watching' : 'Reading' })])
+  })
+
+  it('retains optional defaults and invalid numeric range normalization', async () => {
+    expect(await importMyAnimeListItems([{ ...mal, status: undefined, rating: 11, progress: -1, external_id: null }])).toMatchObject({ imported: 1 })
+    expect(mocks.insert).toHaveBeenCalledWith([expect.objectContaining({ rating: null, progress: 0, status: 'Planning', external_id: 'anime::fixture' })])
+  })
+
+  it('skips a duplicate retry only within the current owner vault', async () => {
+    const query = mocks.from()
+    query.in.mockResolvedValueOnce({ data: [], error: null })
+      .mockResolvedValueOnce({ data: [{ title: 'Fixture', type: 'Anime', external_source: 'myanimelist', external_id: '20' }], error: null })
+      .mockResolvedValueOnce({ data: [], error: null })
+    expect(await importMyAnimeListItems([mal, mal])).toMatchObject({ imported: 1, skipped: 1 })
+    expect(await importMyAnimeListItems([mal])).toMatchObject({ imported: 0, skipped: 1 })
+    expect(mocks.insert).toHaveBeenCalledTimes(1)
+    mocks.getCurrentUser.mockResolvedValue({ id: 'second-fixture-owner', accessToken: 'synthetic' })
+    expect(await importMyAnimeListItems([mal])).toMatchObject({ imported: 1, skipped: 0 })
+    expect(mocks.eq.mock.calls).toEqual([['user_id', 'fixture-owner'], ['user_id', 'fixture-owner'], ['user_id', 'second-fixture-owner']])
+    expect(mocks.insert.mock.calls[1][0]).toEqual([expect.objectContaining({ user_id: 'second-fixture-owner' })])
+  })
+
+  it('blocks anonymous MAL imports before reads or writes', async () => {
+    mocks.getCurrentUser.mockResolvedValue(null)
+    expect(await importMyAnimeListItems([mal])).toMatchObject({ imported: 0, error: expect.stringContaining('sign in') })
+    expect(mocks.from).not.toHaveBeenCalled()
+    expect(mocks.insert).not.toHaveBeenCalled()
   })
 })

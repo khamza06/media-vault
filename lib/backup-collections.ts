@@ -1,4 +1,5 @@
-import { getBackupExternalKey, type VaultExportItem } from './backup'
+import type { VaultExportItem } from './backup'
+import type { IndependentWorkIdentity } from './independent-work'
 
 export type VaultExportList = {
   id: string
@@ -27,7 +28,8 @@ export function parseBackupCollections(value: unknown, checkReferences = true): 
   lists: VaultExportList[]; error: string | null
 } {
   const fail = (error: string) => ({ lists: [], error })
-  if (!isRecord(value) || value.version !== 2) return { lists: [], error: null }
+  if (isRecord(value) && isRecord(value.metadata_policy) && value.metadata_policy.scope === 'share-export') return fail('Share exports are not recovery backups.')
+  if (!isRecord(value) || (value.version !== 2 && value.version !== 3)) return { lists: [], error: null }
   if (value.app !== 'Media Vault' || !Array.isArray(value.items) || !Array.isArray(value.lists)) {
     return fail('Backup v2 must contain Media Vault items and lists.')
   }
@@ -58,34 +60,16 @@ export function parseBackupCollections(value: unknown, checkReferences = true): 
   return { lists, error: null }
 }
 
-type BackupIdentity = { id: string; title?: string | null; type?: string | null; external_source?: string | null; external_id?: string | null }
+type BackupIdentity = { id: string; title?: string | null; type?: string | null; external_source?: string | null; external_id?: string | null; work_identity?:IndependentWorkIdentity }
 
-export function mapBackupItemIds(selected: Pick<VaultExportItem, 'id' | 'type' | 'title' | 'external_source' | 'external_id'>[], owned: BackupIdentity[]) {
-  const external = new Map<string, Set<string>>()
-  const titles = new Map<string, BackupIdentity[]>()
-  for (const row of owned) {
-    if (!isBackupId(row.id)) continue
-    const key = getBackupExternalKey(row)
-    if (key) external.set(key, new Set([...(external.get(key) ?? []), row.id]))
-    const title = `${row.type}::${normalizeBackupName(row.title ?? '')}`
-    titles.set(title, [...(titles.get(title) ?? []), row])
-  }
-  const result = new Map<string, string>()
-  for (const item of selected) {
-    if (!isBackupId(item.id)) continue
-    const key = getBackupExternalKey(item)
-    const exact = key ? external.get(key) : undefined
-    if (exact?.size === 1) { result.set(item.id, [...exact][0]); continue }
-    if (exact && exact.size > 1) continue
-    const matches = titles.get(`${item.type}::${normalizeBackupName(item.title)}`) ?? []
-    if (matches.length !== 1) continue
-    const match = matches[0]
-    // Do not attach a same-title remake with a conflicting known provider ID.
-    const matchKey = getBackupExternalKey(match)
-    if (key && matchKey && matchKey !== key) continue
-    result.set(item.id, match.id)
-  }
-  return result
+export function mapBackupItemIds(selected: Pick<VaultExportItem, 'id' | 'type' | 'title' | 'external_source' | 'external_id' | 'work_identity'>[], owned: BackupIdentity[]) {
+  // Callers supply owner-filtered rows. The original UUID is persisted by item
+  // restore; labels, provider IDs and work references cannot substitute for it.
+  const ownedIds = new Set(owned.map(row => row.id))
+  const counts = new Map<string, number>()
+  for (const item of selected) counts.set(item.id, (counts.get(item.id) ?? 0) + 1)
+  return new Map(selected.filter(item => isBackupId(item.id) && counts.get(item.id) === 1 && ownedIds.has(item.id))
+    .map(item => [item.id, item.id]))
 }
 
 export function planBackupMemberships(list: VaultExportList, itemIds: Map<string, string>) {

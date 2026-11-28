@@ -1,12 +1,13 @@
 import 'server-only'
 
+import { projectMetadataRecord } from '../metadata-rights'
+import { getOwnedWorkLinks } from './work-links'
 import { requireCurrentUser } from '../auth/dal'
-import { normalizeGenreList } from '../genres'
-import type { MediaItemRecord, NormalizedMediaItemWriteInput } from '../media'
+import { usesChapterProgress, type MediaItemRecord, type NormalizedMediaItemWriteInput } from '../media'
 import { isMissingColumnError, isMissingUserIdError } from './ownership'
 import { createSupabaseServerClient } from '../supabase/server'
 import type { CatalogIdentity } from '../catalog-identity'
-import { readAllOwnedBackupItems, readAllOwnedBackupRows } from './backup-items'
+import { readAllOwnedBackupItems } from './backup-items'
 import { getPublicItemsByUserId, publicItemRecords, publicItemSelectFields, sortRecentItems } from './public-items'
 export { getPublicItemsByUserId } from './public-items'
 
@@ -18,13 +19,13 @@ const fullItemSelectFields =
   'id, user_id, title, type, status, progress, total_progress, last_progress_at, rating, image_url, notes, started_at, completed_at, favorite, genres, external_rating_label, external_rating_value, created_at'
 const metadataItemSelectFields =
   'id, user_id, title, type, status, progress, total_progress, rating, image_url, notes, started_at, completed_at, favorite, genres, external_rating_label, external_rating_value, created_at'
-const backupExportItemSelectFields =
-  'id, user_id, title, type, status, progress, total_progress, last_progress_at, rating, image_url, notes, started_at, completed_at, favorite, genres, external_rating_label, external_rating_value, external_source, external_id, created_at'
+const fullItemSelectFieldsWithVolume = fullItemSelectFieldsWithSource + ', volume_progress'
 const compatibilityItemSelectFields =
   'id, user_id, title, type, status, progress, total_progress, rating, image_url, notes, started_at, completed_at, favorite, genres, created_at'
 const legacyItemSelectFields = 'id, title, type, status, progress, rating, image_url, created_at'
 const discoveryExtendedSelectFields =
   'id, user_id, title, type, status, progress, total_progress, last_progress_at, rating, image_url, notes, started_at, completed_at, favorite, genres, external_rating_label, external_rating_value, created_at'
+const discoveryExtendedSelectFieldsWithVolume = discoveryExtendedSelectFields + ', volume_progress'
 const discoveryMetadataSelectFields =
   'id, user_id, title, type, status, progress, total_progress, rating, image_url, notes, started_at, completed_at, favorite, genres, external_rating_label, external_rating_value, created_at'
 const discoveryCompatibilitySelectFields =
@@ -55,6 +56,7 @@ type OwnedProgressSnapshot = {
   last_progress_at?: string | null
   progress?: number | null
   type?: string | null
+  volume_progress?: number | null
 }
 
 export type DiscoveryHubDateAdded = 'all' | '7d' | '30d' | 'year'
@@ -225,6 +227,7 @@ function applyDiscoveryFilters<T>(
     supportsGenres?: boolean
     supportsLastProgressAt?: boolean
     supportsNotes?: boolean
+    supportsRatings?: boolean
     supportsStartedAt?: boolean
   }
 ) {
@@ -232,6 +235,7 @@ function applyDiscoveryFilters<T>(
   const supportsGenres = options?.supportsGenres ?? true
   const supportsLastProgressAt = options?.supportsLastProgressAt ?? true
   const supportsNotes = options?.supportsNotes ?? true
+  const supportsRatings = options?.supportsRatings ?? true
   const supportsStartedAt = options?.supportsStartedAt ?? true
   const query = sanitizeDiscoveryQuery(filters.query)
   const expandedTypes = expandDiscoveryTypes(filters.types)
@@ -258,11 +262,11 @@ function applyDiscoveryFilters<T>(
     nextBuilder = nextBuilder.eq('status', filters.status)
   }
 
-  if (filters.ratingMin !== null) {
+  if (supportsRatings && filters.ratingMin !== null) {
     nextBuilder = nextBuilder.gte('rating', filters.ratingMin)
   }
 
-  if (filters.ratingMax !== null) {
+  if (supportsRatings && filters.ratingMax !== null) {
     nextBuilder = nextBuilder.lte('rating', filters.ratingMax)
   }
 
@@ -272,7 +276,7 @@ function applyDiscoveryFilters<T>(
 
   switch (filters.preset) {
     case 'masters':
-      nextBuilder = nextBuilder.gte('rating', 10).lte('rating', 10)
+      if (supportsRatings) nextBuilder = nextBuilder.gte('rating', 10).lte('rating', 10)
       break
     case 'consuming':
       nextBuilder = nextBuilder.in('status', ['Watching', 'Reading'])
@@ -288,7 +292,8 @@ function applyDiscoveryFilters<T>(
       break
   }
 
-  return applyDiscoverySorting(nextBuilder, filters.sortBy, {
+  const sortBy = !supportsRatings && filters.sortBy === 'rating' ? 'recent' : filters.sortBy
+  return applyDiscoverySorting(nextBuilder, sortBy, {
     supportsLastProgressAt,
     supportsStartedAt,
   }) as T
@@ -311,62 +316,8 @@ function toDatabasePayload(input: NormalizedMediaItemWriteInput) {
     title: input.title,
     total_progress: input.total_progress,
     type: input.type,
+    ...(input.volume_progress !== undefined ? { volume_progress: input.volume_progress } : {}),
   }
-}
-
-function toMetadataInput(input: NormalizedMediaItemWriteInput) {
-  return {
-    completed_at: input.completed_at,
-    external_rating_label: input.external_rating_label,
-    external_rating_value: input.external_rating_value,
-    favorite: input.favorite,
-    genres: input.genres,
-    image_url: input.image_url,
-    notes: input.notes,
-    progress: input.progress,
-    rating: input.rating,
-    started_at: input.started_at,
-    status: input.status,
-    title: input.title,
-    total_progress: input.total_progress,
-    type: input.type,
-  }
-}
-
-function toLegacyInput(input: NormalizedMediaItemWriteInput) {
-  return {
-    image_url: input.image_url,
-    progress: input.progress,
-    rating: input.rating,
-    status: input.status,
-    title: input.title,
-    total_progress: input.total_progress,
-    type: input.type,
-  }
-}
-
-function toCompatibilityInput(input: NormalizedMediaItemWriteInput) {
-  return {
-    completed_at: input.completed_at,
-    favorite: input.favorite,
-    genres: input.genres,
-    image_url: input.image_url,
-    notes: input.notes,
-    progress: input.progress,
-    rating: input.rating,
-    started_at: input.started_at,
-    status: input.status,
-    title: input.title,
-    total_progress: input.total_progress,
-    type: input.type,
-  }
-}
-
-function isLegacyWriteFallbackError(message?: string | null) {
-  return Boolean(
-    message &&
-      (isMissingUserIdError(message) || isExtendedSchemaError(message) || isMetadataColumnError(message))
-  )
 }
 
 async function getExistingOwnedProgressSnapshot(
@@ -374,15 +325,20 @@ async function getExistingOwnedProgressSnapshot(
   userId: string,
   id: string
 ): Promise<{ data: OwnedProgressSnapshot | null; error: { message?: string | null } | null }> {
-  const fullSnapshot = await supabase
+  const readSnapshot = (fields: string) => supabase
     .from('items')
-    .select('id, type, progress, last_progress_at')
+    .select(fields)
     .eq('id', id)
     .eq('user_id', userId)
     .maybeSingle()
 
+  let fullSnapshot = await readSnapshot('id, type, progress, last_progress_at, volume_progress')
+  if (isMissingColumnError(fullSnapshot.error?.message, 'volume_progress')) {
+    fullSnapshot = await readSnapshot('id, type, progress, last_progress_at')
+  }
+
   if (!fullSnapshot.error || !isExtendedSchemaError(fullSnapshot.error?.message)) {
-    return fullSnapshot
+    return { data: fullSnapshot.data as unknown as OwnedProgressSnapshot | null, error: fullSnapshot.error }
   }
 
   const legacySnapshot = await supabase
@@ -432,45 +388,53 @@ function buildOwnedPayload(
 export async function getItems() {
   const user = await requireCurrentUser()
   const supabase = createSupabaseServerClient(user.accessToken)
-  const selections = [fullItemSelectFieldsWithSource, metadataItemSelectFieldsWithSource,
+  const selections = [fullItemSelectFieldsWithVolume, fullItemSelectFieldsWithSource, metadataItemSelectFieldsWithSource,
     fullItemSelectFields, metadataItemSelectFields, compatibilityItemSelectFields, legacyItemSelectFields]
   for (const fields of selections) {
     const result = await readAllOwnedBackupItems<MediaItemRecord>(supabase, user.id, fields)
-    if (!result.error) return { ...result, data: sortRecentItems(result.data ?? []) }
+    if (!result.error) return { ...result, data: sortRecentItems((result.data ?? []).map(row => projectMetadataRecord(row, 'owner'))) }
     const message = result.error.message
     if (isMissingUserIdError(message) || (!isExtendedSchemaError(message) &&
-      !isMetadataColumnError(message) && !isExternalSourceColumnError(message))) return result
+      !isMetadataColumnError(message) && !isExternalSourceColumnError(message) &&
+      !isMissingColumnError(message, 'volume_progress'))) return result
   }
   return { data: null, error: { message: 'Library requires a supported owned-item schema.' } }
 }
 
-export async function getItemsForBackupExport() {
+export async function getItemsForBackupExport(options?: { includeWorkIdentity?: boolean }) {
   const user = await requireCurrentUser()
   const supabase = createSupabaseServerClient(user.accessToken)
 
-  const selections = [backupExportItemSelectFields, metadataItemSelectFieldsWithSource,
+  const selections = [fullItemSelectFieldsWithVolume, fullItemSelectFieldsWithSource, metadataItemSelectFieldsWithSource,
     fullItemSelectFields, metadataItemSelectFields, compatibilityItemSelectFields, legacyItemSelectFields]
   for (const fields of selections) {
     const result = await readAllOwnedBackupItems<MediaItemRecord>(supabase, user.id, fields)
-    if (!result.error) return result
+    if (!result.error) {
+      if (!options?.includeWorkIdentity) return result
+      const workLinks=await getOwnedWorkLinks()
+      if (workLinks.error) return {data:null,error:{message:'Could not export complete work associations. Retry before creating a private backup.'}}
+      const byItem=new Map(workLinks.links.map(link=>[link.itemId,link.identity]))
+      return {...result,data:result.data?.map(row=>byItem.has(row.id)?{...row,work_identity:byItem.get(row.id)}:row) ?? null}
+    }
     const message = result.error.message
     if (isMissingUserIdError(message) || (!isExtendedSchemaError(message)
-      && !isMetadataColumnError(message) && !isExternalSourceColumnError(message))) return result
+      && !isMetadataColumnError(message) && !isExternalSourceColumnError(message) &&
+      !isMissingColumnError(message, 'volume_progress'))) return result
   }
   return { data: null, error: { message: 'Backup export requires a supported owned-item schema.' } }
 }
 
-export async function getItemById(id: string): Promise<{ data: MediaItemRecord | null; error: { message: string } | null }> {
+export async function getItemById(id: string, purpose: 'display' | 'edit' = 'display'): Promise<{ data: MediaItemRecord | null; error: { message: string } | null }> {
   const user = await requireCurrentUser()
   const supabase = createSupabaseServerClient(user.accessToken)
-  let fields = fullItemSelectFieldsWithSource.split(', ')
-  const optional = ['last_progress_at', 'external_source', 'external_id', 'total_progress',
+  let fields = fullItemSelectFieldsWithVolume.split(', ')
+  const optional = ['volume_progress', 'last_progress_at', 'external_source', 'external_id', 'total_progress',
     'notes', 'started_at', 'completed_at', 'favorite', 'genres',
     'external_rating_label', 'external_rating_value']
   for (;;) {
     const result = await supabase.from('items').select(fields.join(', '))
       .eq('id', id).eq('user_id', user.id).single()
-    if (!result.error) return { ...result, data: result.data as unknown as MediaItemRecord }
+    if (!result.error) return { ...result, data: purpose === 'edit' ? result.data as unknown as MediaItemRecord : projectMetadataRecord(result.data as unknown as MediaItemRecord, 'owner') }
     // Drop only the named missing optional column, keeping identity and ownership.
     const missing = optional.find((column) => fields.includes(column) &&
       isMissingColumnError(result.error?.message, column) &&
@@ -495,64 +459,25 @@ export async function createItem(input: NormalizedMediaItemWriteInput, identity?
     .select('id')
     .single()
 
-  if (!ownedInsert.error) {
-    return ownedInsert
-  }
-
-  if (isExtendedSchemaError(ownedInsert.error.message)) {
-    const metadataInsert = await supabase
-      .from('items')
-      .insert({
-        ...toMetadataInput(input),
-        ...sourceFields,
-        user_id: user.id,
-      })
-      .select('id')
-      .single()
-
-    if (!metadataInsert.error) {
-      return metadataInsert
-    }
-
-    if (!isLegacyWriteFallbackError(metadataInsert.error.message)) {
-      return metadataInsert
-    }
-  }
-
-  if (isLegacyWriteFallbackError(ownedInsert.error.message)) {
-    const compatibilityInsert = await supabase
-      .from('items')
-      .insert({
-        ...toCompatibilityInput(input),
-        ...sourceFields,
-        user_id: user.id,
-      })
-      .select('id')
-      .single()
-
-    if (
-      !compatibilityInsert.error ||
-      !isLegacyWriteFallbackError(compatibilityInsert.error?.message)
-    ) {
-      return compatibilityInsert
-    }
-
-    if (identity) return compatibilityInsert
-    return supabase.from('items').insert(toLegacyInput(input)).select('id').single()
-  }
-
   return ownedInsert
 }
 
-export async function updateItem(id: string, input: NormalizedMediaItemWriteInput) {
+export async function updateItem(
+  id: string,
+  input: NormalizedMediaItemWriteInput,
+  options?: { preserveChapterProgress?: boolean }
+) {
   const user = await requireCurrentUser()
   const supabase = createSupabaseServerClient(user.accessToken)
 
   const snapshot = await getExistingOwnedProgressSnapshot(supabase, user.id, id)
+  // An unsupported schema or absent/foreign row must never reach a write.
+  if (snapshot.error) return { data: null, error: { message: snapshot.error.message ?? 'Could not verify item ownership.' } }
+  if (!snapshot.data) return { data: null, error: null }
   const currentProgress = getStoredProgressValue(snapshot.data, input.type)
   const shouldBumpProgressTimestamp = currentProgress !== input.progress
   const existingLastProgressAt =
-    snapshot.data && 'last_progress_at' in snapshot.data ? snapshot.data.last_progress_at ?? null : null
+    'last_progress_at' in snapshot.data ? snapshot.data.last_progress_at ?? null : null
   const ownedPayload = buildOwnedPayload(input, {
     preserveLastProgressAt: shouldBumpProgressTimestamp
       ? input.progress > 0
@@ -561,62 +486,24 @@ export async function updateItem(id: string, input: NormalizedMediaItemWriteInpu
       : existingLastProgressAt,
   })
 
+  if (snapshot.data.volume_progress != null && !usesChapterProgress(input.type)) {
+    return { data: null, error: { message: 'Clear volumes read before changing to this media type.' } }
+  }
+
+  const { progress, total_progress, last_progress_at, ...otherFields } = ownedPayload
+  const keepChapters = options?.preserveChapterProgress === true &&
+    input.type === snapshot.data.type && usesChapterProgress(input.type)
+  const update = keepChapters
+    ? otherFields
+    : { ...otherFields, progress, total_progress, last_progress_at }
+
   const ownedUpdate = await supabase
     .from('items')
-    .update(ownedPayload)
+    .update(update)
     .eq('id', id)
     .eq('user_id', user.id)
     .select('id')
     .maybeSingle()
-
-  if (!ownedUpdate.error) {
-    return ownedUpdate
-  }
-
-  if (isExtendedSchemaError(ownedUpdate.error.message)) {
-    const metadataPayload = {
-      ...toMetadataInput(input),
-    }
-    const metadataUpdate = await supabase
-      .from('items')
-      .update(metadataPayload)
-      .eq('id', id)
-      .eq('user_id', user.id)
-      .select('id')
-      .maybeSingle()
-
-    if (!metadataUpdate.error) {
-      return metadataUpdate
-    }
-
-    if (!isLegacyWriteFallbackError(metadataUpdate.error.message)) {
-      return metadataUpdate
-    }
-  }
-
-  if (isLegacyWriteFallbackError(ownedUpdate.error.message)) {
-    const compatibilityUpdate = await supabase
-      .from('items')
-      .update(toCompatibilityInput(input))
-      .eq('id', id)
-      .eq('user_id', user.id)
-      .select('id')
-      .maybeSingle()
-
-    if (
-      !compatibilityUpdate.error ||
-      !isLegacyWriteFallbackError(compatibilityUpdate.error?.message)
-    ) {
-      return compatibilityUpdate
-    }
-
-    return supabase
-      .from('items')
-      .update(toLegacyInput(input))
-      .eq('id', id)
-      .select('id')
-      .maybeSingle()
-  }
 
   return ownedUpdate
 }
@@ -632,11 +519,7 @@ export async function deleteItem(id: string) {
     .select('id')
     .maybeSingle()
 
-  if (!ownedDelete.error || !isMissingUserIdError(ownedDelete.error.message)) {
-    return ownedDelete
-  }
-
-  return supabase.from('items').delete().eq('id', id).select('id').maybeSingle()
+  return ownedDelete
 }
 
 export async function updateItemFavorite(id: string, favorite: boolean) {
@@ -650,23 +533,7 @@ export async function updateItemFavorite(id: string, favorite: boolean) {
     .select('id, favorite')
     .maybeSingle()
 
-  if (
-    !ownedUpdate.error ||
-    (!isMissingUserIdError(ownedUpdate.error.message) && !isMetadataColumnError(ownedUpdate.error.message))
-  ) {
-    return ownedUpdate
-  }
-
-  if (isMissingColumnError(ownedUpdate.error.message, 'favorite')) {
-    return ownedUpdate
-  }
-
-  return supabase
-    .from('items')
-    .update({ favorite })
-    .eq('id', id)
-    .select('id, favorite')
-    .maybeSingle()
+  return ownedUpdate
 }
 
 // Retained for older Server Action callers. Current daily controls send the
@@ -706,16 +573,17 @@ export async function getDiscoveryHubItemsByUserId(
     if (totalResult.error) return { data: null, error: totalResult.error, filteredCount: 0, totalCount: 0 }
     const result = await readDiscoveryPages(applyDiscoveryFilters(
       supabase.from('public_items').select(publicItemSelectFields, { count: 'exact' }).eq('user_id', userId),
-      filters, { supportsNotes: false }
+      { ...filters, query: '', genres: [] }, { supportsNotes: false, supportsRatings: false }
     ))
-    return { data: result.error ? null : publicItemRecords(result.data), error: result.error,
-      filteredCount: result.count ?? 0, totalCount }
+    const rows = publicItemRecords(result.data).filter(row =>
+      (!filters.query || row.title.toLowerCase().includes(filters.query.toLowerCase())) && filters.genres.length === 0)
+    return { data: result.error ? null : rows, error: result.error, filteredCount: rows.length, totalCount }
   }
 
-  const fullQuery = applyDiscoveryFilters(
+  const buildOwnerFullQuery = (fields: string) => applyDiscoveryFilters(
     supabase
-      .from(isOwner ? 'items' : 'public_items')
-      .select(discoveryExtendedSelectFields, { count: 'exact' })
+      .from('items')
+      .select(fields, { count: 'exact' })
       .eq('user_id', userId),
     filters,
     {
@@ -725,11 +593,14 @@ export async function getDiscoveryHubItemsByUserId(
       supportsStartedAt: true,
     }
   )
-  const fullResult = await readDiscoveryPages(fullQuery)
+  let fullResult = await readDiscoveryPages(buildOwnerFullQuery(discoveryExtendedSelectFieldsWithVolume))
+  if (fullResult.error && isMissingColumnError(fullResult.error.message, 'volume_progress')) {
+    fullResult = await readDiscoveryPages(buildOwnerFullQuery(discoveryExtendedSelectFields))
+  }
 
   if (!fullResult.error) {
     return {
-      data: (fullResult.data ?? []) as MediaItemRecord[],
+      data: ((fullResult.data ?? []) as MediaItemRecord[]).map(row => projectMetadataRecord(row, 'owner')),
       error: null,
       filteredCount: fullResult.count ?? fullResult.data?.length ?? 0,
       totalCount,
@@ -754,7 +625,7 @@ export async function getDiscoveryHubItemsByUserId(
 
     if (!metadataResult.error) {
       return {
-        data: (metadataResult.data ?? []) as MediaItemRecord[],
+        data: ((metadataResult.data ?? []) as MediaItemRecord[]).map(row => projectMetadataRecord(row, 'owner')),
         error: null,
         filteredCount: metadataResult.count ?? metadataResult.data?.length ?? 0,
         totalCount,
@@ -791,7 +662,7 @@ export async function getDiscoveryHubItemsByUserId(
 
     if (!compatibilityResult.error) {
       return {
-        data: (compatibilityResult.data ?? []) as MediaItemRecord[],
+        data: ((compatibilityResult.data ?? []) as MediaItemRecord[]).map(row => projectMetadataRecord(row, 'owner')),
         error: null,
         filteredCount: compatibilityResult.count ?? compatibilityResult.data?.length ?? 0,
         totalCount,
@@ -815,7 +686,7 @@ export async function getDiscoveryHubItemsByUserId(
       const legacyResult = await readDiscoveryPages(legacyQuery)
 
       return {
-        data: (legacyResult.data ?? []) as MediaItemRecord[],
+        data: ((legacyResult.data ?? []) as MediaItemRecord[]).map(row => projectMetadataRecord(row, 'owner')),
         error: legacyResult.error,
         filteredCount: legacyResult.count ?? legacyResult.data?.length ?? 0,
         totalCount,
@@ -837,7 +708,7 @@ export async function getDiscoveryHubItemsByUserId(
     const legacyResult = await readDiscoveryPages(legacyQuery)
 
     return {
-      data: (legacyResult.data ?? []) as MediaItemRecord[],
+      data: ((legacyResult.data ?? []) as MediaItemRecord[]).map(row => projectMetadataRecord(row, 'owner')),
       error: legacyResult.error,
       filteredCount: legacyResult.count ?? legacyResult.data?.length ?? 0,
       totalCount,
@@ -856,35 +727,8 @@ export async function getDiscoveryHubGenresByUserId(
   userId: string,
   viewer?: { accessToken: string; id: string } | null
 ) {
-  const isOwner = viewer?.id === userId
-  const supabase =
-    isOwner ? createSupabaseServerClient(viewer.accessToken) : createSupabaseServerClient()
-
-  const fullResult = await readAllOwnedBackupRows<{ id: string; genres?: string[] | null }>(
-    supabase, userId, 'id, genres', isOwner ? 'items' : 'public_items'
-  )
-
-  if (!fullResult.error) {
-    return normalizeDiscoveryHubGenres(fullResult.data)
-  }
-
-  if (isMissingColumnError(fullResult.error.message, 'genres')) {
-    return []
-  }
-
-  if (isMissingUserIdError(fullResult.error.message)) {
-    return []
-  }
-
-  return []
-}
-
-function normalizeDiscoveryHubGenres(rows: Array<{ genres?: string[] | null }> | null) {
-  if (!rows || rows.length === 0) {
-    return [] as string[]
-  }
-
-  return normalizeGenreList(
-    rows.flatMap((row) => row.genres ?? []).filter((genre): genre is string => Boolean(genre))
-  ).sort((left, right) => left.localeCompare(right))
+  void userId
+  void viewer
+  // No stored genre has verified per-field rights evidence yet.
+  return [] as string[]
 }

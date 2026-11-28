@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
 vi.mock('next/cache', () => ({ revalidateTag: vi.fn() }))
-import { getTmdbCandidateById, getTmdbProviderDetails, searchCatalogPage, searchTmdbCandidatesByType } from '../lib/catalog-search'
+let getTmdbCandidateById: typeof import('../lib/catalog-search').getTmdbCandidateById
+let getTmdbProviderDetails: typeof import('../lib/catalog-search').getTmdbProviderDetails
+let searchCatalogPage: typeof import('../lib/catalog-search').searchCatalogPage
+let searchTmdbCandidatesByType: typeof import('../lib/catalog-search').searchTmdbCandidatesByType
 import { publicProviderCacheTag } from '../lib/provider-cache'
 import { localizeTmdbText } from '../lib/tmdb-localization'
 import { resolveMetadataLanguage } from '../lib/metadata-language'
 
-beforeEach(() => vi.stubEnv('NEXT_PUBLIC_TMDB_API_KEY', 'synthetic-key'))
+beforeEach(async () => { vi.resetModules(); vi.stubEnv('TMDB_READ_ACCESS_TOKEN', 'synthetic-token'); vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'http://127.0.0.1:9'); vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY','synthetic-public'); ({ getTmdbCandidateById, getTmdbProviderDetails, searchCatalogPage, searchTmdbCandidatesByType } = await import('../lib/catalog-search')) })
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 const payload = {
   id: 27205, title: 'Начало', original_title: 'Inception', original_language: 'en', overview: '',
@@ -18,6 +21,7 @@ describe('TMDB presentation localization', () => {
   it('never borrows an English synopsis from a different ID with the same title', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input))
+      if (url.pathname === '/3/configuration') return Response.json({ images: { secure_base_url:'https://image.tmdb.org/t/p/', poster_sizes:['w500'] } })
       if (url.pathname.includes('/genre/')) return Response.json({ genres: [] })
       return Response.json({ results: [url.searchParams.get('language') === 'ru-RU'
         ? { id: 2, title: 'Shared', overview: '' }
@@ -31,7 +35,9 @@ describe('TMDB presentation localization', () => {
       ? Response.json({ genres: [] }) : Response.json({ status_message: 'Rate limited' }, { status: 429 }))
     vi.stubGlobal('fetch', mock)
     await expect(searchTmdbCandidatesByType(['Fixture'], 'movie', { metadataLanguage: 'ru', includeDetails: false })).rejects.toMatchObject({ provider: 'TMDB', status: 429 })
-    expect(mock).toHaveBeenCalledTimes(2)
+    const paths = mock.mock.calls.map(([input]) => new URL(String(input)).pathname)
+    expect(new Set(paths).size).toBe(paths.length)
+    expect(paths.filter(path => path.startsWith('/3/search/')).length).toBeLessThanOrEqual(1)
   })
   it('resolves title and synopsis independently without erasing data', () => {
     const before = structuredClone(payload)
@@ -50,20 +56,27 @@ describe('TMDB presentation localization', () => {
   it('loads RU details and English fallback in one public request, never sends private data', async () => {
     const mock = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
       const url = new URL(String(input))
+      if (url.pathname === '/3/configuration') return Response.json({ images: { secure_base_url:'https://image.tmdb.org/t/p/', poster_sizes:['w500'] } })
       expect(url.searchParams.get('language')).toBe('ru-RU')
-      expect(url.searchParams.get('append_to_response')).toBe('translations')
-      expect(JSON.stringify(options)).not.toMatch(/cookie|authorization|notes|user_id/i)
+      expect(url.searchParams.get('append_to_response')?.split(',')).toContain('translations')
+      expect(new Headers(options?.headers).get('Authorization')).toBe('Bearer synthetic-token')
+      expect(JSON.stringify(options?.body ?? '')).not.toMatch(/cookie|notes|user_id/i)
       return Response.json(payload)
     })
     vi.stubGlobal('fetch', mock)
     expect(await getTmdbProviderDetails(27205, 'movie', 'ru')).toMatchObject({ title: 'Начало', description: 'Nonempty English synopsis.', genres: ['боевик'] })
-    expect(mock).toHaveBeenCalledOnce()
+    expect(mock.mock.calls.filter(([input]) => new URL(String(input)).pathname !== '/3/configuration')).toHaveLength(1)
   })
   it.each(['movie', 'tv'] as const)('keeps the %s ID namespace and does not write an item', async type => {
-    const mock = vi.fn(async () => Response.json({ ...payload, ...(type === 'tv' ? { id: 27205, name: 'Название' } : {}) }))
+    const mock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname
+      if (path === '/3/configuration') return Response.json({ images: { secure_base_url:'https://image.tmdb.org/t/p/', poster_sizes:['w500'] } })
+      expect(path).toBe(`/3/${type}/27205`)
+      return Response.json({ ...payload, ...(type === 'tv' ? { id: 27205, name: 'Название' } : {}) })
+    })
     vi.stubGlobal('fetch', mock)
     expect((await getTmdbCandidateById(27205, type, 'ru'))?.id).toBe(`tmdb:${type}:27205`)
-    expect(mock.mock.calls.length).toBe(1)
+    expect(mock.mock.calls.filter(([input]) => new URL(String(input)).pathname !== '/3/configuration')).toHaveLength(1)
   })
   it('separates language and movie/TV cache tags', () => {
     const tags = ['movie', 'tv'].flatMap(type => ['en', 'ru', 'original'].map(language => publicProviderCacheTag('tmdb', type, 1, language)))
@@ -72,6 +85,7 @@ describe('TMDB presentation localization', () => {
   it('uses one page-level English fallback by ID without per-card detail requests', async () => {
     const mock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input))
+      if (url.pathname === '/3/configuration') return Response.json({ images: { secure_base_url:'https://image.tmdb.org/t/p/', poster_sizes:['w500'] } })
       if (url.pathname.includes('/genre/')) return Response.json({ genres: [{ id: 28, name: 'боевик' }] })
       expect(url.pathname).toBe('/3/search/movie')
       const ru = url.searchParams.get('language') === 'ru-RU'
@@ -80,16 +94,17 @@ describe('TMDB presentation localization', () => {
     vi.stubGlobal('fetch', mock)
     const result = await searchTmdbCandidatesByType(['inception'], 'movie', { metadataLanguage: 'ru', includeDetails: false })
     expect(result[0]).toMatchObject({ title: 'Начало', description: 'English fallback', id: 'tmdb:movie:27205' })
-    expect(mock).toHaveBeenCalledTimes(3)
+    expect(mock.mock.calls.filter(([input]) => new URL(String(input)).pathname !== '/3/configuration')).toHaveLength(3)
   })
   it.each([['ru', 'en', 'en-US'], ['en', 'ru', 'ru-RU']] as const)('keeps UI %s independent of metadata %s', async (locale, metadata, expected) => {
     const mock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input))
+      if (url.pathname === '/3/configuration') return Response.json({ images: { secure_base_url:'https://image.tmdb.org/t/p/', poster_sizes:['w500'] } })
       expect(url.searchParams.get('language')).toBe(expected)
       return Response.json(url.pathname.includes('/genre/') ? { genres: [] } : { results: [] })
     })
     vi.stubGlobal('fetch', mock)
-    await searchCatalogPage('inception', 'movie', locale, 'primary', 1, metadata)
+    await searchCatalogPage('inception', 'movie', locale, 'tmdb', 1, metadata)
   })
   it('does not enrich from a mismatched exact ID', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...payload, id: 1 })))

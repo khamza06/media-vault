@@ -6,14 +6,12 @@ import { getTmdbProviderDetails } from '../lib/catalog-search'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 describe('linked provider details', () => {
-  it('does not add relation graph fields to import/metadata refresh requests', async () => {
-    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      expect(JSON.parse(String(init?.body)).query).not.toContain('relations')
-      return Response.json({ data: { Media: { id: 20, type: 'ANIME', averageScore: 83 } } })
-    })
+  it('denies AniList refresh and details before transport', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
-    expect(await findAniListImportMetadata('Fixture', 'Anime', { anilistId: '20' })).toMatchObject({ externalRatingValue: 8.3 })
-    expect(fetchMock).toHaveBeenCalledOnce()
+    await expect(findAniListImportMetadata('Fixture', 'Anime', { anilistId: '20' })).rejects.toMatchObject({ code: 'provider-policy-disabled' })
+    await expect(getAniListProviderDetails(20, 'Anime', false)).rejects.toMatchObject({ code: 'provider-policy-disabled' })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
   it('uses known IDs across supported sources and manga-family types', () => {
     expect(getProviderReference({ type: 'Manhwa', externalSource: 'anilist', externalId: 'anilist:20' }))
@@ -35,29 +33,28 @@ describe('linked provider details', () => {
     expect(plainProviderDescription('<b>A &amp; B</b><br>Next &quot;line&quot;')).toBe('A & B\nNext "line"')
     expect(plainProviderDescription('a'.repeat(15000))).toHaveLength(12000)
   })
-  it('loads AniList descriptions by ID without changing an import or personal fields', async () => {
-    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      const request = JSON.parse(String(init?.body))
-      expect(request.variables).toEqual({ id: 20, type: 'ANIME' })
-      expect(request.query).toContain('relationType(version: 2)')
-      return Response.json({ data: { Media: { id: 20, type: 'ANIME', description: '<b>Synopsis</b>', title: { english: 'Naruto' }, genres: ['Action'], startDate: { year: 2002 }, duration: 23, format: 'TV', relations: { edges: [{ relationType: 'SEQUEL', node: { id: 1735, type: 'ANIME', isAdult: false, title: { romaji: 'Naruto: Shippuuden' } } }] } } } })
-    })
+  it('denies AniList relation and description lookup before transport', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
-    expect(await getAniListProviderDetails(20, 'Anime', false)).toMatchObject({ description: 'Synopsis', provider: 'AniList', year: '2002', durationMinutes: 23, url: 'https://anilist.co/anime/20', relatedTitles: [expect.objectContaining({ id: 1735, relation: 'Sequel' })] })
-    expect(fetchMock).toHaveBeenCalledOnce()
+    await expect(getAniListProviderDetails(20, 'Anime', false)).rejects.toMatchObject({ code: 'provider-policy-disabled' })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
-  it('validates a MAL cross-ID instead of accepting a different work', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { Media: { id: 20, idMal: 2, type: 'ANIME' } } })))
-    expect(await getAniListProviderDetails(1, 'Anime', true)).toBeNull()
-  })
-  it('uses one TMDB details request and keeps metadata read-only', async () => {
-    vi.stubEnv('NEXT_PUBLIC_TMDB_API_KEY', 'fixture-key-not-real')
-    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
-      expect(new URL(String(url)).pathname).toBe('/3/movie/27205')
-      return Response.json({ title: 'Inception', overview: 'Synopsis', runtime: 148, release_date: '2010-07-16', genres: [{ id: 1, name: 'Action' }] })
-    })
+  it('loads linked TMDB details only with the server read token and a fixed media namespace', async () => {
+    vi.stubEnv('NEXT_PUBLIC_TMDB_API_KEY', 'legacy-fixture')
+    vi.stubEnv('TMDB_READ_ACCESS_TOKEN', '')
+    const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
-    expect(await getTmdbProviderDetails(27205, 'movie')).toMatchObject({ provider: 'TMDB', year: '2010', durationMinutes: 148, description: 'Synopsis' })
-    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(await getTmdbProviderDetails(27205, 'movie')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    vi.stubEnv('TMDB_READ_ACCESS_TOKEN', 'fixture-bearer')
+    fetchMock.mockImplementation(async input => new URL(String(input)).pathname === '/3/movie/27205'
+      ? Response.json({ id: 27205, title: 'Inception', overview: '<b>Fixture</b>', runtime: 148 })
+      : Response.json({}))
+    const result = await getTmdbProviderDetails(27205, 'movie')
+    expect(result).toMatchObject({ provider: 'TMDB', title: 'Inception', description: 'Fixture', durationMinutes: 148 })
+    const call = fetchMock.mock.calls.find(([target]) => new URL(String(target)).pathname === '/3/movie/27205')
+    expect(new Headers(call?.[1]?.headers).get('Authorization')).toBe('Bearer fixture-bearer')
+    expect(String(call?.[0])).not.toMatch(/api_key|fixture-bearer|legacy-fixture/)
   })
 })

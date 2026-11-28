@@ -22,9 +22,9 @@ function from(table: string) {
 }
 beforeEach(() => { mocks.getCurrentUser.mockResolvedValue({ id: 'owner', accessToken: 'fixture-not-a-token' }); mocks.coverError = false })
 describe('optional list collage reads', () => {
-  it('loads owned covers in the same membership read only when requested', async () => {
+  it('suppresses unknown-rights covers without changing stored list membership data', async () => {
     const result = await getCustomLists({ includeCovers: true })
-    expect(result.lists[0]).toMatchObject({ itemCount: 1, coverUrls: ['https://example.com/cover.png'] })
+    expect(result.lists[0]).toMatchObject({ itemCount: 1, coverUrls: [] })
     expect(mocks.select).toHaveBeenCalledWith('list_items', 'id, list_id, items(image_url, user_id)')
     expect(mocks.eq).toHaveBeenCalledWith('list_items', 'user_id', 'owner')
   })

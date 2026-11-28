@@ -1,4 +1,4 @@
-export type CsvNumericField = 'rating' | 'progress'
+export type CsvNumericField = 'rating' | 'progress' | 'volume_progress'
 
 // Shared by preview and the server boundary. Preserve the CSV importer's existing
 // Number-compatible formats and whole-number rounding, but never erase bad input.
@@ -11,6 +11,7 @@ export function parseCsvImportNumber(value: unknown, field: CsvNumericField): {
   }
   if (typeof value !== 'string' && typeof value !== 'number') return { value: null, invalid: true }
   const number = typeof value === 'number' ? value : Number(value.trim())
+  if (field === 'volume_progress' && !Number.isSafeInteger(number)) return { value: null, invalid: true }
   const min = field === 'rating' ? 1 : 0
   const max = field === 'rating' ? 10 : 2147483647
   if (!Number.isFinite(number) || number < min || number > max) return { value: null, invalid: true }

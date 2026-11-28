@@ -1,31 +1,46 @@
 import { withSentryConfig } from "@sentry/nextjs/config";
 import type { NextConfig } from "next";
 
+function uploadedCoverOrigin() {
+  try {
+    const url = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "");
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.origin : "";
+  } catch { return ""; }
+}
+
 const nextConfig: NextConfig = {
   productionBrowserSourceMaps: false,
-  allowedDevOrigins: ["192.168.1.72"],
-  experimental: {
-    serverActions: {
-      allowedOrigins: ["192.168.1.72"],
-    },
-  },
+  // Next 16 logs Server Function arguments by default, including auth inputs.
+  // Keep credentials, notes and authenticated request URLs out of dev output.
+  logging: { serverFunctions: false, incomingRequests: false, browserToTerminal: false },
+  // Same-origin actions/dev access use Next defaults; no production LAN exception.
   images: {
     remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "**",
-      },
-      {
-        protocol: "http",
-        hostname: "**",
-      },
+      ...(process.env.NEXT_PUBLIC_SUPABASE_URL
+        ? (() => {
+            try {
+              const url = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL)
+              return url.protocol === "https:" || url.protocol === "http:"
+                ? [{ protocol: url.protocol.slice(0, -1) as "https" | "http", hostname: url.hostname, port: url.port, pathname: "/storage/v1/object/public/media-covers/**" }]
+                : []
+            } catch {
+              return []
+            }
+          })()
+        : []),
     ],
+    maximumRedirects: 0,
   },
   async headers() {
     return [
       {
         source: "/(.*)",
         headers: [
+          {
+            key: "Content-Security-Policy",
+            // Also guards browser redirects, srcsets, Markdown and legacy image URLs.
+            value: `img-src 'self' blob: https://image.tmdb.org/t/p/ ${uploadedCoverOrigin()}`.trim(),
+          },
           {
             key: "X-Content-Type-Options",
             value: "nosniff",
@@ -65,7 +80,7 @@ export default withSentryConfig(nextConfig, {
   // For all available options, see:
   // https://www.npmjs.com/package/@sentry/webpack-plugin#options
 
-  org: "khamza-kadyaliyev",
+  org: process.env.SENTRY_ORG?.trim() || undefined,
 
   project: "media-vault",
 
@@ -75,7 +90,7 @@ export default withSentryConfig(nextConfig, {
   // For all available options, see:
   // https://docs.sentry.io/platforms/javascript/guides/nextjs/manual-setup/
 
-  // Keep source maps, release publishing and build telemetry local.
+  // Closed beta: keep source code/maps and build telemetry local.
   telemetry: false,
   sourcemaps: { disable: true },
   release: { create: false, finalize: false },

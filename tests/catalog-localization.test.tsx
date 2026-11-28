@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ refresh: vi.fn() }))
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(window.location.search), useRouter: () => ({ refresh: mocks.refresh }) }))
@@ -16,7 +16,7 @@ const candidate: CatalogSearchCandidate = { id: 'anilist:20', provider: 'AniList
 const dialogMethods = new Map(['showModal', 'close'].map((name) => [name, Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)]))
 beforeEach(() => {
   vi.useFakeTimers()
-  window.history.replaceState(null, '', '/discover')
+  window.history.replaceState(null, '', '/discover?type=anime')
   Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function (this: HTMLDialogElement) { this.open = true } })
   Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; queueMicrotask(() => this.dispatchEvent(new Event('close'))) } })
 })
@@ -40,13 +40,13 @@ describe('Russian catalog controls with unchanged data', () => {
 
   it('keeps request values and the add-form payload unchanged while translating search/preview controls', async () => {
     const loadPage = vi.fn(async () => ({ data: [candidate], page: 1, hasMore: false, provider: 'AniList' as const }))
-    render(<LocaleProvider locale="ru"><CatalogDiscover loadPage={loadPage} ownedItems={[]} lists={[]} /></LocaleProvider>)
+    render(<LocaleProvider locale="ru" metadataLanguage="ru"><CatalogDiscover loadPage={loadPage} ownedItems={[]} lists={[]} /></LocaleProvider>)
     fireEvent.change(screen.getByRole('textbox', { name: 'Поиск тайтлов' }), { target: { value: 'naruto' } })
     await act(async () => { await vi.advanceTimersByTimeAsync(401) })
-    expect(loadPage).toHaveBeenCalledWith(expect.objectContaining({ type: 'anime', locale: 'ru', query: 'naruto', source: 'primary' }), expect.anything())
+    expect(loadPage).toHaveBeenCalledWith(expect.objectContaining({ type: 'anime', metadataLanguage: 'ru', query: 'naruto', source: 'local-only' }), expect.anything())
     fireEvent.click(screen.getByRole('button', { name: 'Посмотреть: Original title' }))
     expect(screen.getByRole('dialog', { name: candidate.title })).toBeTruthy()
-    expect(screen.queryByText('Anime')).toBeNull()
+    expect(within(screen.getByRole('dialog', { name: candidate.title })).queryByText('Anime')).toBeNull()
     expect(screen.getByText(candidate.description)).toBeTruthy()
     const received = vi.fn()
     window.addEventListener(OPEN_ADD_MODAL_EVENT, received)
@@ -61,7 +61,7 @@ describe('Russian catalog controls with unchanged data', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Поиск тайтлов' }), { target: { value: 'naruto' } })
     await act(async () => { await vi.advanceTimersByTimeAsync(401) })
     fireEvent.click(screen.getByRole('button', { name: 'Посмотреть: Original title' }))
-    expect(screen.getByRole('link', { name: 'Открыть запись' }).getAttribute('href')).toBe('/items/owned')
+    expect(screen.getAllByRole('link', { name: 'Открыть запись' }).map(link => link.getAttribute('href'))).toEqual(['/items/owned', '/items/owned'])
     expect(screen.queryByRole('button', { name: 'Добавить в библиотеку' })).toBeNull()
   })
   it('translates relation display labels but not source titles or Discover query values', () => {

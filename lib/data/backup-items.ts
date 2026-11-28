@@ -10,7 +10,7 @@ export async function readAllOwnedBackupItems<T extends { id: string }>(
 
 export async function readAllOwnedBackupRows<T extends { id: string }>(
   supabase: ReturnType<typeof createSupabaseServerClient>, userId: string, fields: string,
-  table: 'items' | 'public_items' | 'lists' | 'list_items',
+  table: 'items' | 'public_items' | 'lists' | 'list_items' | 'progress_events' | 'item_work_links',
   filters?: { listId?: string; publicListsOnly?: boolean }
 ): Promise<{ data: T[] | null; error: { message: string; code?: string } | null }> {
   const rows: T[] = []

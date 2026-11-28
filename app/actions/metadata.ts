@@ -1,5 +1,6 @@
 'use server'
 
+import { assertProviderAccess, providerAccessAllowed, ProviderPolicyError } from '../../lib/provider-policy'
 import { revalidatePath } from 'next/cache'
 
 import {
@@ -184,6 +185,8 @@ function fromTmdbCandidate(
 }
 
 async function fetchProviderMetadata(item: RefreshableItem): Promise<ProviderMetadata | null> {
+  // A changed media type or imported source must not turn denial into TMDB title lookup.
+  if (item.external_source?.trim()) assertProviderAccess(item.external_source, 'refresh')
   const title = item.title?.trim()
 
   if (!title) {
@@ -193,6 +196,7 @@ async function fetchProviderMetadata(item: RefreshableItem): Promise<ProviderMet
   const aniListType = getAniListLookupType(item.type)
 
   if (aniListType) {
+    if (!providerAccessAllowed('anilist', 'refresh')) throw new ProviderPolicyError('anilist', 'refresh')
     const ref = getProviderReference({ type: item.type ?? '', externalSource: item.external_source ?? null, externalId: item.external_id ?? null })
     return fromAniListMetadata(
       await findAniListImportMetadata(title, aniListType, {
@@ -209,6 +213,7 @@ async function fetchProviderMetadata(item: RefreshableItem): Promise<ProviderMet
     return null
   }
 
+  assertProviderAccess('tmdb', 'refresh')
   try {
     const tmdbId = item.external_source?.toLowerCase() === 'tmdb'
       ? parseProviderMediaId(item.external_id, 'tmdb', tmdbType)
@@ -408,7 +413,12 @@ export async function refreshCurrentUserItemMetadata(): Promise<MetadataRefreshR
 
       result.updated += 1
       addMetadataUpdateCounters(result, counters)
-    } catch {
+    } catch (error) {
+      if (error instanceof ProviderPolicyError) {
+        result.skipped += 1
+        result.error = 'Some provider metadata is disabled by policy. Personal tracking is unchanged.'
+        continue
+      }
       result.failed += 1
     }
   }

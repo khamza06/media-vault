@@ -5,7 +5,9 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 
 import CatalogDiscover from '../../components/catalog/CatalogDiscover'
+import ProviderCredits from '../../components/ProviderCredits'
 import { requireCurrentUser } from '../../lib/auth/dal'
+import { getOwnedWorkLinks } from '../../lib/data/work-links'
 import { getItems } from '../../lib/data/items'
 import { getCustomLists } from '../../lib/data/lists'
 import { toMediaItem } from '../../lib/media'
@@ -21,8 +23,10 @@ export default async function DiscoverPage() {
 
   await requireCurrentUser()
   const [itemsResult, listsResult] = await Promise.all([getItems(), getCustomLists()])
+  const workLinks = await getOwnedWorkLinks()
+  const identities = new Map(workLinks.links.map(link => [link.itemId, link.identity]))
   const ownedItems = (itemsResult.data ?? []).map(toMediaItem).map((item) => ({
-    id: item.id, title: item.title, type: item.type,
+    id: item.id, workIdentity: identities.get(item.id), title: item.title, type: item.type,
     externalSource: item.externalSource, externalId: item.externalId,
   }))
   return (
@@ -35,6 +39,7 @@ export default async function DiscoverPage() {
       </header>
       {itemsResult.error ? <p role="status" className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-4 text-sm text-amber-100"> {ui(locale, "Your saved titles could not be checked. Review the add form carefully before saving.")} </p> : null}
       <CatalogDiscover ownedItems={ownedItems} lists={listsResult.schemaReady ? listsResult.lists : []} />
+      <ProviderCredits />
     </main>
   )
 }

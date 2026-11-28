@@ -9,6 +9,7 @@ import VaultExportSection from '../../components/VaultExportSection'
 import { recordToVaultExportItem } from '../../lib/backup'
 import { getItemsForBackupExport } from '../../lib/data/items'
 import { getCollectionsForBackupExport } from '../../lib/data/backup-collections'
+import { getHistoryForBackupExport } from '../../lib/data/backup-history'
 import { getOwnershipMode } from '../../lib/data/ownership'
 import type { MediaItemRecord } from '../../lib/media'
 
@@ -26,7 +27,7 @@ export default async function BackupPage() {
   const locale = await getRequestLocale()
 
   const [itemsResult, ownershipMode] = await Promise.all([
-    getItemsForBackupExport(),
+    getItemsForBackupExport({ includeWorkIdentity: true }),
     getOwnershipMode(),
   ])
   const { data, error } = itemsResult
@@ -37,7 +38,7 @@ export default async function BackupPage() {
 
   const totalItems = data?.length ?? 0
   const exportItems = ((data ?? []) as MediaItemRecord[]).map(recordToVaultExportItem)
-  const collections = await getCollectionsForBackupExport(exportItems.map((item) => item.id))
+  const [collections, history] = await Promise.all([getCollectionsForBackupExport(exportItems.map((item) => item.id)), getHistoryForBackupExport(exportItems)])
 
   return (
     <main className="vault-page">
@@ -56,7 +57,7 @@ export default async function BackupPage() {
       </section>
 
       <section className="grid min-w-0 gap-6 lg:grid-cols-2">
-        <VaultExportSection items={exportItems} lists={collections.lists} listExportError={collections.error} listExportWarning={collections.warning} />
+        <VaultExportSection history={history.history} historyExportError={history.error} items={exportItems} lists={collections.lists} listExportError={collections.error} listExportWarning={collections.warning} />
 
         <ImportBackupForm />
       </section>

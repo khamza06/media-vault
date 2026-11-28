@@ -1,15 +1,18 @@
+import { providerRequest as fetch, assertProviderAccess, providerAccessAllowed, ProviderPolicyError } from './provider-policy'
 import 'server-only'
 
 import type { CatalogProvider, CatalogSearchCandidate, CatalogSearchPage, CatalogSearchSource } from './catalog-types'
 import { normalizeGenreList } from './genres'
-import type { Locale } from './i18n'
+import type { CatalogLanguage } from './metadata-language'
 import type { QuickImportTypeHint } from './quick-import-parser'
 import { plainProviderDescription, type ProviderDetails } from './provider-details'
-import { discardInvalidProviderCache, publicProviderCacheOptions } from './provider-cache'
+import { discardInvalidProviderCache } from './provider-cache'
 import { isMangaCatalogSearchType, mapCatalogSearchTypeToMediaType, type CatalogSearchType } from './search-safety'
 import { normalizeMediaTitle } from './title-identification'
 import { tmdbLanguage, type MetadataLanguage } from './metadata-language'
 import { localizeTmdbText } from './tmdb-localization'
+import { loadTmdbImageConfig, tmdbDiscoveryPath, tmdbImageUrl, tmdbJson, type TmdbDiscoveryCategory, type TmdbMediaType } from './tmdb'
+export { getTmdbCollectionParts, getTmdbSeasonEpisodes } from './tmdb'
 
 const ANILIST_ANIME_FORMATS = new Set([
   'MOVIE',
@@ -25,6 +28,7 @@ type CatalogSearchOptions = {
   metadataLanguage?: MetadataLanguage
   language?: string
   signal?: AbortSignal
+  userKey?: string
   anilistId?: number
   malId?: number
   countryOfOrigin?: 'KR' | 'CN'
@@ -82,7 +86,7 @@ function getTmdbLanguage(language?: string) {
 }
 
 function getTmdbApiKey() {
-  return process.env.NEXT_PUBLIC_TMDB_API_KEY ?? process.env.TMDB_API_KEY ?? ''
+  return process.env.TMDB_READ_ACCESS_TOKEN ?? ''
 }
 
 function getSafeImageUrl(imageUrl: string, isAdult?: boolean) {
@@ -277,16 +281,17 @@ function getShikimoriImageUrl(image?: {
   return `https://shikimori.one${path}`
 }
 
-async function safeFetchJson<T>(input: string, init?: RequestInit) {
+async function safeFetchJson<T>(input: string, init?: RequestInit, operation: import('./provider-policy').ProviderOperation = 'search') {
   try {
-    const response = await fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(10000) })
+    const response = await fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(10000) }, operation)
 
     if (!response.ok) {
       return null as T | null
     }
 
     return (await response.json()) as T
-  } catch {
+  } catch (error) {
+    if (error instanceof ProviderPolicyError) throw error
     return null as T | null
   }
 }
@@ -399,6 +404,7 @@ async function fetchProviderJson<T>(
 
     return payload as T
   } catch (error) {
+    if (error instanceof ProviderPolicyError) throw error
     if (isCatalogSearchProviderError(error)) {
       throw error
     }
@@ -450,6 +456,7 @@ export async function searchShikimoriCandidates(
   typeHint: QuickImportTypeHint,
   options: CatalogSearchOptions = {}
 ) {
+  assertProviderAccess('shikimori', 'search')
   const endpoints =
     typeHint === 'ANIME'
       ? (['animes'] as const)
@@ -551,16 +558,8 @@ export async function searchShikimoriCandidates(
 
 type TmdbGenre = { id: number; name: string }
 
-async function getTmdbGenres(apiKey: string, mediaType: 'movie' | 'tv', language = 'en-US') {
-  const payload = await safeFetchJson<{ genres?: TmdbGenre[] }>(
-    `https://api.themoviedb.org/3/genre/${mediaType}/list?api_key=${apiKey}&language=${getTmdbLanguage(language)}`,
-    {
-      ...publicProviderCacheOptions('tmdb', mediaType, 'genres', language),
-      headers: {
-        Accept: 'application/json',
-      },
-    }
-  )
+async function getTmdbGenres(_token: string, mediaType: 'movie' | 'tv', language = 'en-US', userKey = 'anonymous') {
+  const payload = await tmdbJson<{ genres?: TmdbGenre[] }>(`/3/genre/${mediaType}/list`, { language: language ? getTmdbLanguage(language) : undefined }, { userKey, operation: 'search' })
 
   if (!payload || !Array.isArray(payload.genres)) {
     discardInvalidProviderCache('tmdb', mediaType, 'genres', language)
@@ -571,14 +570,14 @@ async function getTmdbGenres(apiKey: string, mediaType: 'movie' | 'tv', language
 }
 
 async function getTmdbDetails(
-  apiKey: string,
   id: number,
   mediaType: 'movie' | 'tv',
-  cachePublicDetails = false,
   metadataLanguage: MetadataLanguage = 'en',
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  userKey = 'anonymous'
 ) {
-  const details = await safeFetchJson<{
+  await loadTmdbImageConfig(userKey, signal)
+  const details = await tmdbJson<{
     id?: number
     original_title?: string | null
     original_name?: string | null
@@ -591,29 +590,31 @@ async function getTmdbDetails(
     release_date?: string | null
     first_air_date?: string | null
     vote_average?: number | null
+    vote_count?: number | null
+    backdrop_path?: string | null
+    production_countries?: Array<{ name?: string }>
+    spoken_languages?: Array<{ english_name?: string; name?: string }>
+    production_companies?: Array<{ name?: string }>
+    credits?: { cast?: Array<{ name?: string; character?: string }>; crew?: Array<{ name?: string; job?: string }> }
+    videos?: { results?: Array<{ site?: string; key?: string; type?: string; official?: boolean }> }
+    seasons?: Array<{ name?: string; season_number?: number; episode_count?: number }>
+    belongs_to_collection?: { id?: number; name?: string } | null
+    status?: string
     adult?: boolean | null
     title?: string | null
     name?: string | null
     overview?: string | null
-  }>(
-    `https://api.themoviedb.org/3/${mediaType}/${id}?api_key=${apiKey}&language=${tmdbLanguage(metadataLanguage)}${metadataLanguage === 'en' ? '' : '&append_to_response=translations'}`,
-    {
-      ...(cachePublicDetails ? publicProviderCacheOptions('tmdb', mediaType, id, metadataLanguage) : { cache: 'no-store' as const }),
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
-      headers: {
-        Accept: 'application/json',
-      },
-    }
-  )
+  }>(`/3/${mediaType}/${id}`, { language: metadataLanguage === 'original' ? undefined : tmdbLanguage(metadataLanguage), append_to_response: 'translations,credits,videos' }, { signal, userKey, operation: 'details' })
   if (!details || (details.id !== undefined && details.id !== id)) return null
   return localizeTmdbText(details, metadataLanguage)
 }
 
-export async function getTmdbCandidateById(id: number, mediaType: 'movie' | 'tv', metadataLanguage: MetadataLanguage = 'en', signal?: AbortSignal) {
+export async function getTmdbCandidateById(id: number, mediaType: 'movie' | 'tv', metadataLanguage: MetadataLanguage = 'en', signal?: AbortSignal, userKey = 'anonymous') {
   if (!Number.isSafeInteger(id) || id < 1) return null
+  assertProviderAccess('tmdb', 'details')
   const apiKey = getTmdbApiKey()
   if (!apiKey) return null
-  const details = await getTmdbDetails(apiKey, id, mediaType, false, metadataLanguage, signal)
+  const details = await getTmdbDetails(id, mediaType, metadataLanguage, signal, userKey)
   const title = details?.title?.trim() || details?.name?.trim()
   if (!details || !title || details.adult) return null
 
@@ -624,7 +625,7 @@ export async function getTmdbCandidateById(id: number, mediaType: 'movie' | 'tv'
     genres: sanitizeGenres((details.genres ?? []).map((genre) => genre.name)),
     displayGenres: (details.genres ?? []).map(genre => genre.name.trim()).filter(Boolean).slice(0, 30),
     id: `tmdb:${mediaType}:${id}`,
-    imageUrl: details.poster_path ? `https://image.tmdb.org/t/p/w780${details.poster_path}` : '',
+    imageUrl: tmdbImageUrl(details.poster_path),
     isAdult: false,
     provider: 'TMDB',
     status: 'Planning',
@@ -633,14 +634,29 @@ export async function getTmdbCandidateById(id: number, mediaType: 'movie' | 'tv'
     totalProgress: mediaType === 'movie' ? '1' : String(details.number_of_episodes ?? ''),
     type: mediaType === 'tv' ? 'TV Series' : 'Movie',
     year: (details.release_date ?? details.first_air_date)?.slice(0, 4) ?? null,
+    tmdb: {
+      mediaType, backdropUrl: tmdbImageUrl(details.backdrop_path, 'w780', 'backdrop') || undefined,
+      voteCount: details.vote_count ?? undefined, runtimeMinutes: details.runtime ?? null,
+      releaseDate: details.release_date ?? details.first_air_date ?? null,
+      originalTitle: details.original_title ?? details.original_name ?? undefined, originalLanguage: details.original_language,
+      countries: details.production_countries?.map(x => x.name ?? '').filter(Boolean), languages: details.spoken_languages?.map(x => x.english_name || x.name || '').filter(Boolean),
+      studios: details.production_companies?.map(x => x.name ?? '').filter(Boolean),
+      cast: details.credits?.cast?.slice(0, 12).map(x => x.name ?? '').filter(Boolean),
+      crew: details.credits?.crew?.filter(x => ['Director','Creator','Writer'].includes(x.job ?? '')).slice(0, 12).map(x => `${x.name ?? ''}${x.job ? ` (${x.job})` : ''}`).filter(Boolean),
+      trailerUrl: details.videos?.results?.find(x => x.site === 'YouTube' && x.type === 'Trailer' && x.official !== false && x.key)?.key ? `https://www.youtube.com/watch?v=${details.videos.results.find(x => x.site === 'YouTube' && x.type === 'Trailer' && x.official !== false)?.key}` : null,
+      seasons: details.seasons?.slice(0, 100).map(x => ({ name: x.name ?? '', seasonNumber: x.season_number ?? 0, episodeCount: x.episode_count ?? 0 })),
+      collection: details.belongs_to_collection?.name ?? null, collectionId: details.belongs_to_collection?.id ?? null,
+      episodeCount: details.number_of_episodes ?? null, status: details.status ?? null,
+    },
   }, [title])
 }
 
-export async function getTmdbProviderDetails(id: number, mediaType: 'movie' | 'tv', metadataLanguage: MetadataLanguage = 'en', signal?: AbortSignal): Promise<ProviderDetails | null> {
+export async function getTmdbProviderDetails(id: number, mediaType: 'movie' | 'tv', metadataLanguage: MetadataLanguage = 'en', signal?: AbortSignal, userKey = 'anonymous'): Promise<ProviderDetails | null> {
   if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) return null
+  assertProviderAccess('tmdb', 'details')
   const apiKey = getTmdbApiKey()
   if (!apiKey) return null
-  const details = await getTmdbDetails(apiKey, id, mediaType, true, metadataLanguage, signal)
+  const details = await getTmdbDetails(id, mediaType, metadataLanguage, signal, userKey)
   if (!details || details.adult || !(details.title?.trim() || details.name?.trim())) {
     discardInvalidProviderCache('tmdb', mediaType, id, metadataLanguage)
     return null
@@ -661,6 +677,8 @@ export async function searchTmdbCandidatesByType(
   mediaType: 'movie' | 'tv',
   options: CatalogSearchOptions = {}
 ) {
+  assertProviderAccess('tmdb', 'search')
+  await loadTmdbImageConfig(options.userKey, options.signal)
   const apiKey = getTmdbApiKey()
 
   if (!apiKey) {
@@ -668,10 +686,10 @@ export async function searchTmdbCandidatesByType(
   }
 
   const language = options.metadataLanguage ? tmdbLanguage(options.metadataLanguage) : getTmdbLanguage(options.language)
-  const genreMap = await getTmdbGenres(apiKey, mediaType, language)
+  const genreMap = await getTmdbGenres(apiKey, mediaType, language, options.userKey)
   const results = await Promise.all(
     searchTerms.map(async (searchTerm) => {
-      const payload = await fetchProviderJson<{
+      const payload = await tmdbJson<{
         page?: number
         total_pages?: number
         results?: Array<{
@@ -689,28 +707,17 @@ export async function searchTmdbCandidatesByType(
           overview?: string | null
         }>
         status_message?: string
-      }>(
-        'TMDB',
-        `https://api.themoviedb.org/3/search/${mediaType}?api_key=${apiKey}&language=${language}&include_adult=false&page=${options.page ?? 1}&query=${encodeURIComponent(searchTerm)}`,
-        {
-          cache: 'no-store',
-          signal: options.signal,
-          headers: {
-            Accept: 'application/json',
-          },
-        }
-      )
+      }>(`/3/search/${mediaType}`, { language, include_adult: 'false', page: options.page ?? 1, query: searchTerm }, { signal: options.signal, userKey: options.userKey })
 
       options.onPageInfo?.((payload.page ?? options.page ?? 1) < (payload.total_pages ?? 1))
 
       // One page-level fallback, never a detail request for every result. Join by ID only.
       let englishById = new Map<number, NonNullable<typeof payload.results>[number]>()
       if (language !== 'en-US' && payload.results?.some(item => !item.overview?.trim())) {
-        const fallback = await safeFetchJson<{ results?: NonNullable<typeof payload.results> }>(
-          `https://api.themoviedb.org/3/search/${mediaType}?api_key=${apiKey}&language=en-US&include_adult=false&page=${options.page ?? 1}&query=${encodeURIComponent(searchTerm)}`,
-          { cache: 'no-store', signal: options.signal ?? AbortSignal.timeout(10000) }
-        )
-        englishById = new Map((fallback?.results ?? []).map(item => [item.id, item]))
+        try {
+          const fallback = await tmdbJson<{ results?: NonNullable<typeof payload.results> }>(`/3/search/${mediaType}`, { language: 'en-US', include_adult: 'false', page: options.page ?? 1, query: searchTerm }, { signal: options.signal, userKey: options.userKey })
+          englishById = new Map((fallback.results ?? []).map(item => [item.id, item]))
+        } catch { /* localized results remain usable without English synopsis fallback */ }
       }
 
       const candidates = await Promise.all(
@@ -726,7 +733,7 @@ export async function searchTmdbCandidatesByType(
             return null
           }
 
-          const details = options.includeDetails === false ? null : await getTmdbDetails(apiKey, item.id, mediaType, false, options.metadataLanguage ?? 'en', options.signal)
+          const details = options.includeDetails === false ? null : await getTmdbDetails(item.id, mediaType, options.metadataLanguage ?? 'en', options.signal)
           const genres =
             details?.genres?.map((genre) => genre.name).filter(Boolean) ??
             (item.genre_ids ?? []).map((id) => genreMap.get(id) ?? '').filter(Boolean)
@@ -747,7 +754,7 @@ export async function searchTmdbCandidatesByType(
               genres: sanitizeGenres(genres),
               displayGenres: genres.map(genre => genre.trim()).filter(Boolean).slice(0, 30),
               id: `tmdb:${mediaType}:${item.id}`,
-              imageUrl: imagePath ? `https://image.tmdb.org/t/p/w780${imagePath}` : '',
+              imageUrl: tmdbImageUrl(imagePath),
               isAdult: item.adult ?? false,
               provider: 'TMDB',
               status: 'Planning',
@@ -777,11 +784,79 @@ export async function searchTmdbCandidatesByType(
   return rankSearchResults(results.flat(), options)
 }
 
+/** Localized movie/TV search using the read-only bearer transport. */
+export async function searchTmdbCatalog(query: string, type: 'movie' | 'series', page = 1, metadataLanguage: MetadataLanguage = 'en', signal?: AbortSignal, userKey = 'anonymous', year?: number): Promise<CatalogSearchPage> {
+  await loadTmdbImageConfig(userKey, signal)
+  const mediaType: TmdbMediaType = type === 'movie' ? 'movie' : 'tv'
+  const language = tmdbLanguage(metadataLanguage)
+  const providerLanguage = metadataLanguage === 'original' ? undefined : language
+  const result = await tmdbJson<{ page?: number; total_pages?: number; results?: Array<{ id?: number; title?: string; name?: string; original_title?: string; original_name?: string; adult?: boolean; release_date?: string; first_air_date?: string; overview?: string; poster_path?: string; backdrop_path?: string; vote_average?: number; vote_count?: number; original_language?: string; genre_ids?: number[] }> }>(`/3/search/${mediaType}`, { query: query.trim(), page, language: providerLanguage, include_adult: 'false', ...(mediaType === 'movie' ? { year } : { first_air_date_year: year }) }, { signal, userKey })
+  const genreMap = await getTmdbGenres(getTmdbApiKey(), mediaType, providerLanguage ?? '', userKey)
+  const data = (result.results ?? []).flatMap(item => {
+    const id = Number(item.id), title = String(item.title ?? item.name ?? '').trim()
+    if (!Number.isSafeInteger(id) || id < 1 || !title || item.adult === true) return []
+    const releaseYear = String(item.release_date ?? item.first_air_date ?? '').slice(0, 4) || null
+    const displayTitle = metadataLanguage === 'original' ? String(item.original_title ?? item.original_name ?? title) : title
+    const candidate = buildCandidate({
+      id: `tmdb:${mediaType}:${id}`, title: displayTitle, alternativeTitles: [title, item.original_title, item.original_name].filter((x): x is string => typeof x === 'string' && !!x),
+      description: typeof item.overview === 'string' ? item.overview : '', genres: sanitizeGenres((item.genre_ids ?? []).map(genreId => genreMap.get(genreId) ?? '').filter(Boolean)), imageUrl: tmdbImageUrl(item.poster_path),
+      provider: 'TMDB', externalRatingLabel: 'TMDB', externalRatingValue: normalizeExternalRating(item.vote_average),
+      status: 'Planning', subtitle: mediaType === 'tv' ? 'TV Series' : 'Movie', totalProgress: mediaType === 'movie' ? '1' : '', type: mediaType === 'tv' ? 'TV Series' : 'Movie', year: releaseYear,
+      tmdb: { mediaType, voteCount: Number(item.vote_count) || undefined, releaseDate: String(item.release_date ?? item.first_air_date ?? '') || null, originalTitle: String(item.original_title ?? item.original_name ?? ''), originalLanguage: String(item.original_language ?? '') },
+    }, [query])
+    return candidate ? [candidate] : []
+  }).filter(candidate => !year || candidate.year === String(year))
+  return { data: rankCandidates(data), hasMore: page < (result.total_pages ?? 1), page, provider: 'TMDB' }
+}
+
+export async function getTmdbDiscovery(category: TmdbDiscoveryCategory, mediaType: TmdbMediaType, options: import('./tmdb').TmdbDiscoveryOptions = {}): Promise<CatalogSearchPage> {
+  await loadTmdbImageConfig(options.userKey, options.signal)
+  const page = Math.max(1, Math.min(500, Math.trunc(options.page ?? 1)))
+  const language = options.metadataLanguage === 'original' ? undefined : tmdbLanguage(options.metadataLanguage ?? 'en')
+  const result = await tmdbJson<{ page?: number; total_pages?: number; results?: Array<{ id?: number; title?: string; name?: string; original_title?: string; original_name?: string; adult?: boolean; release_date?: string; first_air_date?: string; overview?: string; poster_path?: string; backdrop_path?: string; vote_average?: number; vote_count?: number; original_language?: string; genre_ids?: number[] }> }>(
+    tmdbDiscoveryPath(category, mediaType, options.id),
+    { page, language, include_adult: 'false', with_genres: category === 'genre' && Number.isSafeInteger(options.genreId) ? options.genreId : undefined,
+      ...(category === 'genre' && options.year ? (mediaType === 'movie' ? { primary_release_year: options.year } : { first_air_date_year: options.year }) : {}) },
+    { userKey: options.userKey, signal: options.signal, operation: category === 'similar' || category === 'recommendations' ? 'recommendations' : 'search' }
+  )
+  const genreMap = await getTmdbGenres(getTmdbApiKey(), mediaType, language ?? '', options.userKey)
+  const data = (result.results ?? []).flatMap(item => {
+    const id = Number(item.id), title = String(item.title ?? item.name ?? '').trim()
+    if (!Number.isSafeInteger(id) || id < 1 || !title || item.adult === true) return []
+    const date = String(item.release_date ?? item.first_air_date ?? '') || null
+    const displayTitle = options.metadataLanguage === 'original' ? String(item.original_title ?? item.original_name ?? title) : title
+    const year = date?.slice(0, 4) || null
+    const candidate = buildCandidate({
+      id: `tmdb:${mediaType}:${id}`, title: displayTitle,
+      alternativeTitles: [title, item.original_title, item.original_name].filter((value): value is string => typeof value === 'string' && !!value.trim()),
+      description: typeof item.overview === 'string' ? item.overview : '', genres: sanitizeGenres((item.genre_ids ?? []).map(genreId => genreMap.get(genreId) ?? '').filter(Boolean)),
+      imageUrl: tmdbImageUrl(item.poster_path), provider: 'TMDB',
+      externalRatingLabel: 'TMDB', externalRatingValue: normalizeExternalRating(item.vote_average), status: 'Planning',
+      subtitle: mediaType === 'tv' ? 'TV Series' : 'Movie', totalProgress: mediaType === 'movie' ? '1' : '',
+      type: mediaType === 'tv' ? 'TV Series' : 'Movie', year,
+      tmdb: { mediaType, backdropUrl: tmdbImageUrl(item.backdrop_path, 'w780', 'backdrop') || undefined, voteCount: Number(item.vote_count) || undefined,
+        releaseDate: date, originalTitle: String(item.original_title ?? item.original_name ?? ''), originalLanguage: String(item.original_language ?? '') },
+    }, [title])
+    return candidate ? [candidate] : []
+  }).filter(candidate => !options.year || candidate.year === String(options.year))
+  return { data, hasMore: page < (result.total_pages ?? 1), page, provider: 'TMDB' }
+}
+
+export async function findTmdbExternalId(externalId: string, signal?: AbortSignal, userKey = 'anonymous') {
+  if (!/^tt\d{7,12}$/.test(externalId) || /^tt0+$/.test(externalId)) return null
+  const result = await tmdbJson<{ movie_results?: Array<{ id: number }>; tv_results?: Array<{ id: number }> }>(`/3/find/${externalId}`, { external_source: 'imdb_id' }, { signal, userKey, operation: 'exact-lookup' })
+  const movies = result.movie_results ?? [], tv = result.tv_results ?? []
+  if (movies.length + tv.length !== 1) return null
+  const id = movies[0]?.id ?? tv[0]?.id
+  return Number.isSafeInteger(id) && id! > 0 ? { id: id!, mediaType: movies.length ? 'movie' as const : 'tv' as const } : null
+}
+
 export async function searchAniListCandidates(
   searchTerms: string[],
   typeHint: QuickImportTypeHint,
   options: CatalogSearchOptions = {}
 ) {
+  assertProviderAccess('anilist', 'search')
   const results = await Promise.all(
     searchTerms.map(async (searchTerm) => {
       const payload = await fetchProviderJson<{
@@ -930,6 +1005,7 @@ export async function searchJikanCandidates(
   locale: 'en' | 'ru' = 'en',
   options: CatalogSearchOptions = {}
 ) {
+  assertProviderAccess('jikan', 'search')
   const endpoints =
     typeHint === 'ANIME'
       ? (['anime'] as const)
@@ -1051,6 +1127,7 @@ export async function searchKitsuCandidates(
   locale: 'en' | 'ru' = 'en',
   options: CatalogSearchOptions = {}
 ) {
+  assertProviderAccess('kitsu', 'search')
   const endpoints =
     typeHint === 'ANIME'
       ? (['anime'] as const)
@@ -1167,14 +1244,15 @@ export async function searchKitsuCandidates(
 export async function searchUniversalCatalog(
   searchTerms: string[],
   typeHint: QuickImportTypeHint,
-  _locale: Locale,
+  _locale: CatalogLanguage,
   metadataLanguage: MetadataLanguage = 'en'
 ) {
   void _locale
+  if (typeHint) assertProviderAccess('anilist', 'search')
   const [tmdbMovies, tmdbSeries, aniList] = await Promise.all([
     searchTmdbCandidatesByType(searchTerms, 'movie', { metadataLanguage }),
     searchTmdbCandidatesByType(searchTerms, 'tv', { metadataLanguage }),
-    searchAniListCandidates(searchTerms, typeHint),
+    ...(providerAccessAllowed('anilist', 'search') ? [searchAniListCandidates(searchTerms, typeHint)] : [Promise.resolve([])]),
   ])
 
   const tmdb = rankCandidates([...tmdbMovies, ...tmdbSeries])
@@ -1184,6 +1262,7 @@ export async function searchUniversalCatalog(
 }
 
 export async function searchOpenLibraryCandidates(searchTerms: string[], options: CatalogSearchOptions = {}) {
+  assertProviderAccess('openlibrary', 'search')
   const results = await Promise.all(
     searchTerms.map(async (searchTerm) => {
       const payload = await fetchCatalogJson<{
@@ -1252,7 +1331,67 @@ export async function searchOpenLibraryCandidates(searchTerms: string[], options
   return rankSearchResults(results.flat(), options)
 }
 
-export async function searchCatalogPage(query: string, type: CatalogSearchType, locale: Locale, source: CatalogSearchSource = 'primary', page = 1, metadataLanguage: MetadataLanguage = 'en'): Promise<CatalogSearchPage> {
+export async function searchCatalogPage(query: string, type: CatalogSearchType, locale: CatalogLanguage, source: CatalogSearchSource = 'primary', page = 1, metadataLanguage: MetadataLanguage = 'en', year?: number, userKey?: string, signal?: AbortSignal): Promise<CatalogSearchPage> {
+  if (source === 'primary' && (type === 'movie' || type === 'series')) {
+    const [localResult, tmdbResult] = await Promise.allSettled([
+      import('./local-catalog').then(({ searchLocalCatalog }) => searchLocalCatalog(query, type, page, 20)),
+      searchTmdbCatalog(query, type, page, metadataLanguage, signal, userKey, year),
+    ])
+    const local: CatalogSearchPage = localResult.status === 'fulfilled' ? localResult.value : { data: [], hasMore: false, page, provider: 'Local' }
+    const tmdb: CatalogSearchPage | null = tmdbResult.status === 'fulfilled' ? tmdbResult.value : null
+    const localData = local.data
+    const verifiedIds = localData.length
+      ? await import('./catalog-tmdb-identity').then(({ verifiedLocalTmdbIds }) => verifiedLocalTmdbIds(localData, type === 'movie' ? 'movie' : 'tv'))
+      : new Map<number, string>()
+    const tmdbRows = tmdb?.data ?? []
+    const localReferences = new Map<string, number[]>()
+    for (const [id, localId] of verifiedIds) {
+      localReferences.set(localId, [...(localReferences.get(localId) ?? []), id])
+    }
+
+    const hiddenTmdbIds = new Set<number>()
+    const data = localData.flatMap(candidate => {
+      const references = localReferences.get(candidate.id) ?? []
+      const match = tmdbRows.find(result => references.includes(Number(result.id.split(':').at(-1))))
+      if (year && candidate.year !== String(year) && match?.year !== String(year)) return []
+
+      const mediaType = type === 'movie' ? 'movie' : 'tv'
+      const verifiedTmdbId = match?.id ?? (references.length === 1 ? `tmdb:${mediaType}:${references[0]}` : undefined)
+      if (!match) return [{ ...candidate, verifiedTmdbId }]
+      hiddenTmdbIds.add(Number(match.id.split(':').at(-1)))
+      return [{
+        ...candidate, verifiedTmdbId, year: candidate.year ?? match.year,
+        ...(match.imageUrl ? { imageUrl: match.imageUrl, artworkSource: 'TMDB' as const } : {}),
+        tmdb: match.tmdb,
+      }]
+    })
+    const unmatched = (tmdb?.data ?? []).filter(candidate => !hiddenTmdbIds.has(Number(candidate.id.split(':').at(-1))))
+    const deduped = [...new Map([...data, ...unmatched].map(candidate => [candidate.id, candidate])).values()]
+    const hasMore = local.hasMore || Boolean(tmdb?.hasMore)
+    if (!deduped.length && page === 1 && !signal?.aborted) {
+      try {
+        const { searchWikidataCatalog } = await import('./wikidata-search')
+        const { wikidataQueryLanguage } = await import('./wikidata-facts')
+        const fallback = await searchWikidataCatalog(query, type, wikidataQueryLanguage(query, metadataLanguage === 'ru' ? 'ru' : locale), 20, { signal })
+        return { ...fallback, hasMore, data: fallback.data.filter(candidate => !year || candidate.year === String(year)) }
+      } catch (fallbackError) {
+        if (tmdbResult.status === 'rejected') throw tmdbResult.reason
+        if (localResult.status === 'rejected') throw fallbackError
+      }
+    }
+    if (!deduped.length && localResult.status === 'rejected' && tmdbResult.status === 'rejected') throw tmdbResult.reason
+    return { data: deduped, hasMore, page, provider: unmatched.length ? 'TMDB' : local.provider }
+  }
+  if (source === 'tmdb' && (type === 'movie' || type === 'series')) return searchTmdbCatalog(query, type, page, metadataLanguage, signal, userKey, year)
+  if (source === 'local') {
+    const { searchCatalogDiscovery } = await import('./catalog-discovery')
+    return searchCatalogDiscovery(query, type, page,20,metadataLanguage==='ru'?'ru':locale)
+  }
+  if (source === 'wikidata') {
+    const { searchWikidataCatalog } = await import('./wikidata-search')
+    if (page!==1) throw new Error('Wikidata discovery is limited to one page.')
+    return searchWikidataCatalog(query,type,metadataLanguage==='ru'?'ru':locale)
+  }
   let hasMore = false
   const options: CatalogSearchOptions = { metadataLanguage, countryOfOrigin: getCatalogCountry(type), page, pageSize: 20, includeDetails: false, strict: true, onPageInfo: (next) => { hasMore = next } }
   const terms = [query]
@@ -1312,6 +1451,7 @@ async function runCatalogProvider(
   try {
     return await operation()
   } catch (error) {
+    if (error instanceof ProviderPolicyError) throw error
     if (isCatalogSearchProviderError(error)) {
       providerErrors?.push(error)
       console.warn('[catalog-search] provider failed', {
@@ -1337,8 +1477,9 @@ async function searchAnimeMangaWithFallbacks(
   searchTerms: string[],
   typeHint: Exclude<QuickImportTypeHint, null>,
   selectedType: CatalogSearchType,
-  locale: Locale
+  locale: CatalogLanguage
 ) {
+  assertProviderAccess('anilist', 'search')
   const providerErrors: CatalogSearchProviderError[] = []
   const aniList = await runCatalogProvider('AniList', () =>
     searchAniListCandidates(searchTerms, typeHint, { countryOfOrigin: getCatalogCountry(selectedType) }),
@@ -1351,9 +1492,9 @@ async function searchAnimeMangaWithFallbacks(
   }
 
   const [jikan, kitsu, shikimori] = await Promise.all([
-    runCatalogProvider('Jikan', () => searchJikanCandidates(searchTerms, typeHint, locale)),
-    runCatalogProvider('Kitsu', () => searchKitsuCandidates(searchTerms, typeHint, locale)),
-    runCatalogProvider('Shikimori', () => searchShikimoriCandidates(searchTerms, typeHint)),
+    providerAccessAllowed('jikan', 'search') ? runCatalogProvider('Jikan', () => searchJikanCandidates(searchTerms, typeHint, locale)) : Promise.resolve([]),
+    providerAccessAllowed('kitsu', 'search') ? runCatalogProvider('Kitsu', () => searchKitsuCandidates(searchTerms, typeHint, locale)) : Promise.resolve([]),
+    providerAccessAllowed('shikimori', 'search') ? runCatalogProvider('Shikimori', () => searchShikimoriCandidates(searchTerms, typeHint)) : Promise.resolve([]),
   ])
   const fallbackCandidates = rankCandidates(filterSelectedSubtype([...jikan, ...kitsu, ...shikimori], selectedType)).slice(0, 8)
 
@@ -1372,8 +1513,10 @@ async function searchAnimeMangaWithFallbacks(
 export async function searchCatalogByMediaType(
   searchTerms: string[],
   selectedType: CatalogSearchType,
-  locale: Locale,
-  metadataLanguage: MetadataLanguage = 'en'
+  locale: CatalogLanguage,
+  metadataLanguage: MetadataLanguage = 'en',
+  userKey = 'anonymous',
+  signal?: AbortSignal
 ) {
   if (selectedType === 'anime') {
     return searchAnimeMangaWithFallbacks(searchTerms, 'ANIME', selectedType, locale)
@@ -1384,12 +1527,12 @@ export async function searchCatalogByMediaType(
   }
 
   if (selectedType === 'movie') {
-    const movies = await searchTmdbCandidatesByType(searchTerms, 'movie', { metadataLanguage })
+    const movies = await searchTmdbCandidatesByType(searchTerms, 'movie', { metadataLanguage, userKey, signal })
     return lockCandidateType(movies.slice(0, 8), selectedType)
   }
 
   if (selectedType === 'series') {
-    const series = await searchTmdbCandidatesByType(searchTerms, 'tv', { metadataLanguage })
+    const series = await searchTmdbCandidatesByType(searchTerms, 'tv', { metadataLanguage, userKey, signal })
     return lockCandidateType(series.slice(0, 8), selectedType)
   }
 

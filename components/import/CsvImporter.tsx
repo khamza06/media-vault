@@ -1,5 +1,5 @@
 'use client'
-import { isCsvRowStructureValid, parseCsvImportNumber, type CsvRowStructure } from '../../lib/csv-import-validation'
+import { isCsvRowStructureValid, parseCsvImportNumber, type CsvNumericField, type CsvRowStructure } from '../../lib/csv-import-validation'
 import LocalizedFileInput from '../ui/LocalizedFileInput'
 import { translateError } from '../../lib/ui-i18n'
 
@@ -32,6 +32,7 @@ type CsvMappingField =
   | 'image_url'
   | 'notes'
   | 'progress'
+  | 'volume_progress'
   | 'rating'
   | 'status'
   | 'title'
@@ -39,6 +40,7 @@ type CsvMappingField =
 type CsvColumnMapping = Record<CsvMappingField, string>
 type PreviewCandidate = CsvImportCandidate & {
   rowIndex: number
+  warnings: Array<{ field: CsvNumericField; value: string }>
 }
 
 const emptyMapping: CsvColumnMapping = {
@@ -47,6 +49,7 @@ const emptyMapping: CsvColumnMapping = {
   image_url: '',
   notes: '',
   progress: '',
+  volume_progress: '',
   rating: '',
   status: '',
   title: '',
@@ -86,6 +89,7 @@ const mappingFields: Array<{
     helper: 'Optional. Episodes watched, chapters read, or pages read.',
     label: 'Progress',
   },
+  { field: 'volume_progress', helper: 'Optional. Whole volumes from 0 to 2147483647 for Manga, Manhwa or Manhua.', label: 'Volume Progress' },
   {
     field: 'notes',
     helper: 'Optional. Preserves Markdown/plain notes.',
@@ -122,6 +126,7 @@ const autoDetectHeaders: Record<CsvMappingField, string[]> = {
     'my_watched_episodes',
     'my_read_chapters',
   ],
+  volume_progress: ['volume_progress', 'volumes', 'read_volumes', 'my_read_volumes'],
   rating: ['rating', 'score', 'my_score'],
   status: ['status', 'my_status'],
   title: ['title', 'name', 'series_title', 'media_title'],
@@ -279,11 +284,20 @@ function toPreviewCandidate(
   const title = getMappedValue(row, mapping.title).trim()
   const type = normalizeCandidateType(getMappedValue(row, mapping.type))
 
-  const progress = parseCsvImportNumber(getMappedValue(row, mapping.progress), 'progress')
-  const rating = parseCsvImportNumber(getMappedValue(row, mapping.rating), 'rating')
-  if (!title || !type || progress.invalid || rating.invalid || !isCsvRowStructureValid(row.structure)) {
+  if (!title || !type) {
     return null
   }
+  const rawProgress = getMappedValue(row, mapping.progress)
+  const rawRating = getMappedValue(row, mapping.rating)
+  const rawVolumeProgress = getMappedValue(row, mapping.volume_progress)
+  const progress = parseCsvImportNumber(rawProgress, 'progress')
+  const rating = parseCsvImportNumber(rawRating, 'rating')
+  const volumeProgress = parseCsvImportNumber(rawVolumeProgress, 'volume_progress')
+  const warnings: PreviewCandidate['warnings'] = []
+  if (progress.invalid) warnings.push({ field: 'progress', value: rawProgress })
+  if (rating.invalid) warnings.push({ field: 'rating', value: rawRating })
+  if (volumeProgress.invalid) warnings.push({ field: 'volume_progress', value: rawVolumeProgress })
+  else if (mapping.volume_progress && volumeProgress.value !== null && !['manga', 'manhwa', 'manhua'].includes(type)) warnings.push({ field: 'volume_progress', value: rawVolumeProgress })
 
   return {
     external_id: getMappedValue(row, mapping.external_id).trim() || null,
@@ -291,12 +305,14 @@ function toPreviewCandidate(
     image_url: getMappedValue(row, mapping.image_url).trim() || null,
     notes: getMappedValue(row, mapping.notes),
     progress: progress.value,
+    ...(mapping.volume_progress ? { volume_progress: volumeProgress.value } : {}),
     rating: rating.value,
     rowIndex,
     structure: row.structure,
     status: getMappedValue(row, mapping.status).trim() || undefined,
     title,
     type,
+    warnings,
   }
 }
 
@@ -353,7 +369,10 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
       .map((row, index) => toPreviewCandidate(row, index, mapping))
       .filter((candidate): candidate is PreviewCandidate => candidate !== null)
   }, [csvData, mapping])
-  const visibleCandidates = candidates.slice(0, PREVIEW_LIMIT)
+  const importableCandidates = candidates.filter(candidate => candidate.warnings.length === 0 && isCsvRowStructureValid(candidate.structure))
+  const visibleCandidates = [...candidates.filter(candidate => candidate.warnings.length > 0 || !isCsvRowStructureValid(candidate.structure)), ...importableCandidates].slice(0, PREVIEW_LIMIT)
+  const structuralRows = csvData?.rows.filter(row => !isCsvRowStructureValid(row.structure)) ?? []
+  const warningRowsCount = candidates.filter(candidate => candidate.warnings.length > 0 && isCsvRowStructureValid(candidate.structure)).length + structuralRows.length
   const typeBreakdown = useMemo(() => {
     return candidates.reduce<Record<string, number>>((accumulator, candidate) => {
       const label = formatTypeLabel(candidate.type)
@@ -361,7 +380,7 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
       return accumulator
     }, {})
   }, [candidates])
-  const selectedCount = candidates.reduce(
+  const selectedCount = importableCandidates.reduce(
     (count, candidate) => (selectedIndexes.has(candidate.rowIndex) ? count + 1 : count),
     0
   )
@@ -417,7 +436,7 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
   }
 
   async function handleImportSelected() {
-    const selectedCandidates = candidates
+    const selectedCandidates = importableCandidates
       .filter((candidate) => selectedIndexes.has(candidate.rowIndex))
       .map((candidate): CsvImportCandidate => ({
         structure: candidate.structure,
@@ -426,6 +445,7 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
         image_url: candidate.image_url,
         notes: candidate.notes,
         progress: candidate.progress,
+        ...(candidate.volume_progress !== undefined ? { volume_progress: candidate.volume_progress } : {}),
         rating: candidate.rating,
         status: candidate.status,
         title: candidate.title,
@@ -470,7 +490,7 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
   }
 
   function selectAllCandidates() {
-    setSelectedIndexes(new Set(candidates.map((candidate) => candidate.rowIndex)))
+    setSelectedIndexes(new Set(importableCandidates.map((candidate) => candidate.rowIndex)))
   }
 
   function deselectAllCandidates() {
@@ -570,11 +590,15 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
           ) : null}
 
           <div className="grid gap-3 sm:grid-cols-4">
-            <SummaryCard label={ui(locale, "Valid rows")} value={candidates.length.toString()} />
+            <SummaryCard label={ui(locale, "Valid rows")} value={importableCandidates.length.toString()} />
+            <SummaryCard label={locale === 'ru' ? 'Строки с предупреждениями' : 'Rows with warnings'} value={warningRowsCount.toString()} />
             <SummaryCard label={ui(locale, "Skipped rows")} value={invalidRowsCount.toString()} />
             <SummaryCard label={ui(locale, "Selected")} value={selectedCount.toString()} />
             <SummaryCard label={ui(locale, "Headers")} value={csvData.headers.length.toString()} />
           </div>
+
+          {warningRowsCount > 0 ? <ActionFeedback tone="error">{locale === 'ru' ? 'Строки с предупреждениями исключены из импорта. Исправьте CSV или выберите «Не импортировать» для проблемного столбца.' : 'Rows with warnings are excluded from import. Correct the CSV and upload it again, or choose Do not import for the affected column, then select the rows to import.'}</ActionFeedback> : null}
+          {structuralRows.length > 0 ? <div role="alert" className="max-h-64 overflow-y-auto rounded-xl border border-amber-400/40 p-4 text-sm text-amber-100">{structuralRows.map(({ structure }) => <p key={structure.rowNumber} id={`csv-structure-${structure.rowNumber}`}>{ui(locale, "CSV row {value0}: expected {value1} cells, found {value2}. Row excluded. Correct the CSV and upload it again.", { value0: structure.rowNumber, value1: structure.expectedCells, value2: structure.actualCells })}</p>)}</div> : null}
 
           {Object.keys(typeBreakdown).length > 0 ? (
             <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
@@ -597,7 +621,7 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
               <div>
                 <h3 className="text-lg font-semibold text-slate-100"> {ui(locale, "CSV preview")} </h3>
                 <p className="text-sm text-slate-400"> {ui(locale, "Select rows to save. Duplicate title/type pairs and matching external IDs are skipped.")} </p>
-                <p className="mt-2 text-sm font-medium text-slate-200"> {ui(locale, "Selected")} {selectedCount} {ui(locale, "of")} {candidates.length} {ui(locale, "valid rows")} </p>
+                <p className="mt-2 text-sm font-medium text-slate-200"> {ui(locale, "Selected")} {selectedCount} {ui(locale, "of")} {importableCandidates.length} {ui(locale, "valid rows")} </p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -627,7 +651,9 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
                     <div className="flex items-start gap-3">
                       <input
                         type="checkbox"
-                        checked={selectedIndexes.has(candidate.rowIndex)}
+                        checked={candidate.warnings.length === 0 && isCsvRowStructureValid(candidate.structure) && selectedIndexes.has(candidate.rowIndex)}
+                        disabled={candidate.warnings.length > 0 || !isCsvRowStructureValid(candidate.structure) || isImporting}
+                        aria-describedby={!isCsvRowStructureValid(candidate.structure) ? `csv-structure-${(candidate.structure?.rowNumber ?? candidate.rowIndex + 2)}` : candidate.warnings.length ? `csv-warning-${candidate.rowIndex}` : undefined}
                         onChange={() => toggleCandidate(candidate)}
                         className="mt-1 h-5 w-5 rounded-xl border-slate-700 bg-slate-950 text-blue-500"
                         aria-label={ui(locale, "Select {value0}", { value0: candidate.title })}
@@ -647,6 +673,7 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
                           </span>
                         </div>
 
+                        {candidate.warnings.length > 0 ? <div id={`csv-warning-${candidate.rowIndex}`} role="alert" className="mt-3 space-y-2 break-words rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-sm text-amber-100 [overflow-wrap:anywhere]">{candidate.warnings.map(warning => <p key={warning.field}>{ui(locale, 'CSV row {value0}: {value1} value "{value2}" cannot be imported. {value3}', { value0: (candidate.structure?.rowNumber ?? candidate.rowIndex + 2), value1: ui(locale, warning.field === 'rating' ? 'Rating' : warning.field === 'volume_progress' ? 'Volume progress' : 'Progress'), value2: warning.value, value3: ui(locale, warning.field === 'rating' ? 'Use a number from 1 to 10, or leave this field empty.' : 'Use a number from 0 to 2147483647, or leave this field empty.') })}</p>)}<p>{ui(locale, 'Row excluded until its values are corrected or the affected column is not imported.')}</p></div> : null}
                         <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-4">
                           <PreviewField label={ui(locale, "Status")} value={candidate.status ?? 'Default'} />
                           <PreviewField
@@ -658,9 +685,10 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
                           <PreviewField
                             label={ui(locale, "Progress")}
                             value={
-                              candidate.progress == null ? 'Not started' : candidate.progress
+                              candidate.warnings.some(warning => warning.field === 'progress') ? ui(locale, 'Invalid value') : candidate.progress == null ? 'Not started' : candidate.progress
                             }
                           />
+                          <PreviewField label={locale === 'ru' ? 'Прогресс по томам' : 'Volume progress'} value={candidate.warnings.some(warning => warning.field === 'volume_progress') ? (locale === 'ru' ? 'Недопустимое значение' : 'Invalid value') : candidate.volume_progress == null ? (locale === 'ru' ? 'Не указано' : 'Not provided') : candidate.volume_progress} />
                           <PreviewField
                             label={ui(locale, "Notes")}
                             value={candidate.notes.trim() ? 'Included' : 'None'}
@@ -680,6 +708,7 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
           {importResult ? (
             <ActionFeedback tone={importResult.error ? 'error' : 'success'}>
               <p className="font-semibold">{formatImportResult(importResult, locale)}</p>
+              {importResult.invalid > 0 ? <p>{ui(locale, 'Invalid CSV rows: {value0}.', { value0: importResult.invalid })}</p> : null}
               {!importResult.error && importResult.imported > 0 ? (
                 <Link
                   href="/"

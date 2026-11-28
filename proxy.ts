@@ -3,6 +3,8 @@ import { AUTH_ACCESS_COOKIE, AUTH_COOKIE_MAX_AGE, AUTH_REFRESH_COOKIE } from './
 import { createSupabaseServerClient } from './lib/supabase/server'
 
 export async function proxy(request: NextRequest) {
+  // Retired diagnostic route must not trigger session/Auth probes, even with cookies.
+  if (request.nextUrl.pathname === '/api/auth-health') return NextResponse.next()
   const access = request.cookies.get(AUTH_ACCESS_COOKIE)?.value
   const refresh = request.cookies.get(AUTH_REFRESH_COOKIE)?.value
   if (!refresh) return NextResponse.next()

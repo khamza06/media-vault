@@ -51,7 +51,7 @@ export default async function PublicListPage(props: PageProps) {
 
   const profileResult = await getProfileByUsername(username)
 
-  if (profileResult.error || !profileResult.data) {
+  if (profileResult.error || !profileResult.data || !profileResult.data.isPublic) {
     return (
       <PublicStateCard
         icon={<UserRound className="h-5 w-5" />}
@@ -63,15 +63,6 @@ export default async function PublicListPage(props: PageProps) {
 
   const profile = profileResult.data
 
-  if (!profile.isPublic) {
-    return (
-      <PublicStateCard
-        icon={<Lock className="h-5 w-5" />}
-        message={ui(locale, "This vault is private. Public lists are hidden until the owner enables sharing.")}
-        title={ui(locale, "Private vault")}
-      />
-    )
-  }
 
   const publicListResult = await getPublicListDetailBySlug(profile.id, listSlug)
 

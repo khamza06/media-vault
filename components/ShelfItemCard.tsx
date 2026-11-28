@@ -15,7 +15,7 @@ import { formatLocalizedProgress } from '../lib/media-form-labels'
 import { useLocale } from './LocaleProvider'
 import AddToListButton, { type AddToListOption } from './lists/AddToListButton'
 import CoverPlaceholder from './CoverPlaceholder'
-import ProgressIndicator from './ProgressIndicator'
+import MediaProgressBar from './ui/MediaProgressBar'
 import { rememberLibraryReturnScroll } from './useLibraryReturnScroll'
 
 type ShelfItemCardProps = {
@@ -97,7 +97,7 @@ export default function ShelfItemCard({
           </div>
           <span className="vault-row-status">{translateStatus(locale, item.status)}</span>
           <div className="min-w-0 space-y-1">
-            <ProgressIndicator item={item} />
+            <MediaProgressBar item={item} />
             <p className="text-xs text-slate-300">{formatLocalizedProgress(locale, item)}{item.rating ? ` / ${t('card.personalRating', { rating: item.rating })}` : ''}</p>
           </div>
         </Link>
@@ -164,7 +164,7 @@ export default function ShelfItemCard({
           {item.title}
         </h3>
         <p className="mt-1 text-sm text-slate-400">{renderMetaLine(item, locale)}</p>
-        <ProgressIndicator item={item} />
+              <MediaProgressBar item={item} />
         {item.externalRatingLabel && typeof item.externalRatingValue === 'number' ? (
           <p className="mt-1 text-xs font-medium text-blue-200">
             {formatExternalRating(item.externalRatingLabel, item.externalRatingValue)}

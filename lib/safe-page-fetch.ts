@@ -1,3 +1,4 @@
+import { assertProviderAccess, providerForUrl } from './provider-policy'
 import 'server-only'
 
 import { lookup } from 'node:dns/promises'
@@ -34,6 +35,7 @@ export function validatePageUrl(value: string) {
 // the validated IP. TLS still verifies the original hostname. No proxy, cookies,
 // ambient credentials, automatic redirects or shared connection pool are used.
 async function requestPublic(url: URL, signal: AbortSignal, limit: number, html: boolean) {
+  assertProviderAccess(providerForUrl(url), 'page-identification')
   signal.throwIfAborted()
   const addresses = await new Promise<Array<{ address: string; family: number }>>((resolve, reject) => {
     const abort = () => reject(new PageFetchError('metadata-unavailable'))
@@ -42,6 +44,7 @@ async function requestPublic(url: URL, signal: AbortSignal, limit: number, html:
   })
   if (!addresses.length || addresses.length > 32 || addresses.some(entry => !isPublicAddress(entry.address))) throw new PageFetchError('unsafe-url')
   const pinned = addresses.find(entry => entry.family === 4) ?? addresses[0]
+  assertProviderAccess(providerForUrl(url), 'page-identification')
   signal.throwIfAborted()
   return new Promise<{ status: number; location?: string; contentType: string; body: string; restricted: boolean }>((resolve, reject) => {
     const get = url.protocol === 'https:' ? httpsGet : httpGet
@@ -82,6 +85,7 @@ async function requestPublic(url: URL, signal: AbortSignal, limit: number, html:
 }
 
 export async function fetchPublicPage(value: string, parentSignal?: AbortSignal) {
+  assertProviderAccess(providerForUrl(value), 'page-identification')
   const signal = parentSignal ? AbortSignal.any([parentSignal, AbortSignal.timeout(6500)]) : AbortSignal.timeout(6500)
   let url = validatePageUrl(value)
   const robotsByOrigin = new Map<string, ReturnType<typeof robotsParser> | null>()

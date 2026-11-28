@@ -89,7 +89,7 @@ function getProfileSchemaError(message?: string | null) {
 
   const normalized = message.toLowerCase()
 
-  if (normalized.includes('relation') && normalized.includes('profiles')) {
+  if (normalized.includes('relation') && normalized.includes('profiles') && normalized.includes('does not exist')) {
     return 'Profile settings are not installed yet. Run the public profiles migration first.'
   }
 
@@ -153,6 +153,25 @@ export async function getOrCreateProfile(): Promise<ProfileActionResult> {
     })
     .select('id, display_name, username, is_public')
     .single()
+
+  // Concurrent first renders may both observe no profile. Read the winning
+  // owner row once instead of replacing its settings or repeating the insert.
+  if (insertedProfile.error?.code === '23505') {
+    const concurrentProfile = await supabase
+      .from('profiles')
+      .select('id, display_name, username, is_public')
+      .eq('id', user.id)
+      .maybeSingle()
+
+    if (!concurrentProfile.error && concurrentProfile.data?.id === user.id) {
+      return {
+        error: null,
+        message: null,
+        profile: toPublicProfile(concurrentProfile.data as ProfileRow),
+        success: true,
+      }
+    }
+  }
 
   if (insertedProfile.error || !insertedProfile.data) {
     return {

@@ -1,3 +1,6 @@
+// Personal uploads stay private; this does not authorize shared catalog artwork.
+export function coverUploadsEnabled(): boolean { return true }
+
 export const MEDIA_COVERS_BUCKET = 'media-covers'
 export const MAX_COVER_FILE_SIZE = 5 * 1024 * 1024
 export const ALLOWED_COVER_MIME_TYPES = [
@@ -17,6 +20,8 @@ export function validateCoverFile(file: { size: number; type: string }) {
 }
 
 export function getPublicCoverPath(url: string) {
+  const privatePath = getPrivateCoverPath(url)
+  if (privatePath) return privatePath
   const marker = `/storage/v1/object/public/${MEDIA_COVERS_BUCKET}/`
   const markerIndex = url.indexOf(marker)
 
@@ -25,7 +30,7 @@ export function getPublicCoverPath(url: string) {
   }
 
   const path = url.slice(markerIndex + marker.length)
-  return path.length > 0 ? decodeURIComponent(path) : null
+  try { return path.length > 0 ? decodeURIComponent(path) : null } catch { return null }
 }
 
 export function isOwnedCoverPath(path: string, userId: string) {
@@ -48,4 +53,14 @@ export function getCoverUploadErrorMessage(message?: string | null) {
   }
 
   return message
+}
+
+// A reference is not a bearer credential and never authorizes access by itself.
+export function getPrivateCoverPath(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null
+  const match = /^private-cover:([0-9a-f-]{36}\/[0-9]+-[0-9a-f-]{36}\.(?:jpg|png|webp|gif))$/.exec(value)
+  return match?.[1] ?? null
+}
+export function privateCoverDeliveryUrl(value: string | null | undefined): string | null {
+  return getPrivateCoverPath(value) ? `/api/private-cover?reference=${encodeURIComponent(value!)}` : null
 }

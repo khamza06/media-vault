@@ -3,6 +3,7 @@
 import { isMalImportCandidate } from '../../lib/mal-import-validation'
 import { isCsvRowStructureValid, parseCsvImportNumber, type CsvRowStructure } from '../../lib/csv-import-validation'
 
+import { providerRequest as fetch, providerAccessAllowed, ProviderPolicyError } from '../../lib/provider-policy'
 import { revalidatePath } from 'next/cache'
 import { createImportDuplicateTracker } from '../../lib/import-duplicates'
 import { readAllOwnedBackupItems } from '../../lib/data/backup-items'
@@ -21,7 +22,9 @@ import { normalizeGenreList } from '../../lib/genres'
 import {
   getAllowedStatuses,
   getDefaultStatus,
+  isVolumeProgress,
   mediaTypes,
+  usesChapterProgress,
   type MediaType,
 } from '../../lib/media'
 import { shelfDefinitions } from '../../lib/shelves'
@@ -33,6 +36,7 @@ export type MalImportCandidate = {
   status?: string
   rating?: number | null
   progress?: number | null
+  volume_progress?: number | null
   external_source: 'myanimelist'
   external_id?: string | null
   external_url?: string | null
@@ -64,6 +68,7 @@ export type CsvImportCandidate = {
   image_url?: string | null
   notes: string
   progress?: number | null
+  volume_progress?: number | null
   rating?: number | null
   status?: string
   title: string
@@ -76,6 +81,7 @@ type ValidatedMalImportItem = {
   image_url: null
   notes: string
   progress: number
+  volumeProgress?: number
   rating: number | null
   status: string
   title: string
@@ -104,6 +110,7 @@ type ValidatedCsvImportItem = {
   image_url: string | null
   notes: string
   progress: number
+  volumeProgress?: number
   rating: number | null
   status: string
   title: string
@@ -127,6 +134,7 @@ type ImportRow = {
   total_progress: number | null
   type: MediaType
   user_id: string
+  volume_progress?: number | null
 }
 
 type ExistingItemLookup = {
@@ -548,6 +556,7 @@ function validateCandidate(candidate: unknown): ValidatedMalImportItem | null {
     image_url: null,
     notes: typeof candidate.notes === 'string' ? candidate.notes : '',
     progress: normalizeProgress(candidate.progress),
+    ...(usesChapterProgress(type) && isVolumeProgress(candidate.volume_progress) ? { volumeProgress: candidate.volume_progress } : {}),
     rating: normalizeRating(candidate.rating),
     status: normalizeStatus(candidate.status ?? undefined, type),
     title,
@@ -745,7 +754,9 @@ function validateCsvCandidate(candidate: CsvImportCandidate): ValidatedCsvImport
   const progress = parseCsvImportNumber(candidate.progress, 'progress')
   const rating = parseCsvImportNumber(candidate.rating, 'rating')
 
-  if (!title || !type || progress.invalid || rating.invalid) {
+  const volumeProgress = parseCsvImportNumber(candidate.volume_progress, 'volume_progress')
+  if (!title || !type || progress.invalid || rating.invalid || volumeProgress.invalid ||
+    (candidate.volume_progress != null && !usesChapterProgress(type))) {
     return null
   }
 
@@ -755,6 +766,7 @@ function validateCsvCandidate(candidate: CsvImportCandidate): ValidatedCsvImport
     image_url: sanitizeCsvText(candidate.image_url ?? '') || null,
     notes: typeof candidate.notes === 'string' ? candidate.notes : '',
     progress: progress.value ?? 0,
+    ...(candidate.volume_progress !== undefined && volumeProgress.value !== null ? { volumeProgress: volumeProgress.value } : {}),
     rating: rating.value,
     status: normalizeCsvStatus(candidate.status, type),
     title,
@@ -773,6 +785,7 @@ function toFullImportRow(item: ValidatedMalImportItem, userId: string): ImportRo
     last_progress_at: item.progress > 0 ? new Date().toISOString() : null,
     notes: item.notes,
     progress: item.progress,
+    ...(item.volumeProgress !== undefined ? { volume_progress: item.volumeProgress } : {}),
     rating: item.rating,
     started_at: null,
     status: item.status,
@@ -819,6 +832,7 @@ function toFullCsvImportRow(item: ValidatedCsvImportItem, userId: string): Impor
     last_progress_at: progress > 0 ? new Date().toISOString() : null,
     notes: item.notes,
     progress,
+    ...(item.volumeProgress !== undefined ? { volume_progress: item.volumeProgress } : {}),
     rating: item.rating,
     started_at: null,
     status,
@@ -837,6 +851,7 @@ function toCompatibilityImportRow(row: ImportRow) {
     image_url: row.image_url,
     notes: row.notes,
     progress: row.progress,
+    ...(row.volume_progress !== undefined ? { volume_progress: row.volume_progress } : {}),
     rating: row.rating,
     started_at: row.started_at,
     status: row.status,
@@ -857,6 +872,7 @@ function toMetadataImportRow(row: ImportRow) {
     image_url: row.image_url,
     notes: row.notes,
     progress: row.progress,
+    ...(row.volume_progress !== undefined ? { volume_progress: row.volume_progress } : {}),
     rating: row.rating,
     started_at: row.started_at,
     status: row.status,
@@ -932,6 +948,7 @@ function withCsvExternalMetadata(row: ImportRow, item: ValidatedCsvImportItem) {
 }
 
 async function enrichImportRows(queue: ImportQueueItem[]) {
+  if (!providerAccessAllowed('anilist', 'enrichment')) return { enriched: 0, rows: queue.map(({ row }) => row) }
   const rows: ImportRowWithExternalMetadata[] = []
   let enriched = 0
 
@@ -978,17 +995,16 @@ function isMissingColumnError(message?: string | null) {
 }
 
 async function revalidateImportPaths() {
-  revalidatePath('/')
-  revalidatePath('/backup')
-  revalidatePath('/import')
-  revalidatePath('/library')
-  revalidatePath('/lists')
-  revalidatePath('/stats')
-  revalidatePath('/summary')
-
-  for (const shelf of shelfDefinitions) {
-    revalidatePath(`/shelves/${shelf.slug}`)
+  const paths = ['/', '/backup', '/import', '/library', '/lists', '/stats', '/summary',
+    ...shelfDefinitions.map((shelf) => `/shelves/${shelf.slug}`)]
+  let invalidationFailed = false
+  // Writes are already confirmed. Cache failures must not erase their result or
+  // prevent the remaining views from being invalidated.
+  for (const path of paths) {
+    try { revalidatePath(path) }
+    catch { invalidationFailed = true }
   }
+  if (invalidationFailed) console.warn('Import saved, but view invalidation was unavailable.')
 }
 
 function sanitizeAniListUsername(value: string) {
@@ -1058,6 +1074,8 @@ export async function fetchAniListLibraryByUsername(
       warning: null,
     }
   }
+
+  if (!providerAccessAllowed('anilist', 'user-import')) return { candidates: [], error: new ProviderPolicyError('anilist', 'user-import').message, warning: null }
 
   const userName = sanitizeAniListUsername(rawUserName)
 
@@ -1223,6 +1241,8 @@ export async function enrichMissingAnimeMangaCovers(): Promise<MissingCoverEnric
       updated: 0,
     }
   }
+
+  if (!providerAccessAllowed('anilist', 'enrichment')) return { checked: 0, error: new ProviderPolicyError('anilist', 'enrichment').message, failed: 0, foundByJikan: 0, foundByMalId: 0, foundByTitle: 0, skipped: 0, updated: 0 }
 
   const supabase = createSupabaseServerClient(user.accessToken)
   const itemsWithExternalResult = await supabase

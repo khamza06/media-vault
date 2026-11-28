@@ -1,5 +1,14 @@
 /** English source-message IDs, following the gettext convention. No user content belongs here. */
 export const uiMessages = {
+  "Volume progress": "Прогресс по томам",
+  "Invalid value": "Недопустимое значение",
+  "CSV row {value0}: expected {value1} cells, found {value2}. Row excluded. Correct the CSV and upload it again.": "Строка CSV {value0}: ожидалось {value1} ячеек, найдено {value2}. Строка исключена. Исправьте CSV и загрузите его снова.",
+  "CSV row {value0}: {value1} value \"{value2}\" cannot be imported. {value3}": "Строка CSV {value0}: значение «{value2}» в поле «{value1}» нельзя импортировать. {value3}",
+  "Use a number from 1 to 10, or leave this field empty.": "Введите число от 1 до 10 или оставьте поле пустым.",
+  "Use a number from 0 to 2147483647, or leave this field empty.": "Введите число от 0 до 2147483647 или оставьте поле пустым.",
+  "Row excluded until its values are corrected or the affected column is not imported.": "Строка исключена, пока значения не исправлены или импорт соответствующего столбца не отключён.",
+  "Invalid CSV rows: {value0}.": "Недопустимых строк CSV: {value0}.",
+
   "Page not found": "Страница не найдена",
   "This page does not exist or the link is no longer valid.": "Страница не существует или ссылка устарела.",
   "Choose an image file first.": "Сначала выберите изображение.",

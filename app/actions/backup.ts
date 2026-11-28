@@ -1,17 +1,23 @@
 'use server'
 
+import { getHistoryForBackupExport } from '../../lib/data/backup-history'
+import { parseBackupWorkIdentity } from '../../lib/independent-work'
 import { revalidatePath } from 'next/cache'
-import { createImportDuplicateTracker } from '../../lib/import-duplicates'
+import { isBackupId } from '../../lib/backup-collections'
+import { getOwnedWorkLinks } from '../../lib/data/work-links'
+import { independentWorkKey } from '../../lib/independent-work'
 
 import { getCurrentUser } from '../../lib/auth/dal'
-import { createBackupPayload, getBackupTrackingError, type VaultExportItem } from '../../lib/backup'
+import { createBackupPayload, getBackupExternalKey, getBackupTrackingError, type VaultExportItem } from '../../lib/backup'
 import { readAllOwnedBackupItems } from '../../lib/data/backup-items'
 import { getItemsForBackupExport } from '../../lib/data/items'
 import { getCollectionsForBackupExport } from '../../lib/data/backup-collections'
 import {
   getAllowedStatuses,
   isMovieType,
+  isVolumeProgress,
   mediaTypes,
+  usesChapterProgress,
   toMediaItem,
   type MediaItemRecord,
   type MediaType,
@@ -19,7 +25,9 @@ import {
 import { shelfDefinitions } from '../../lib/shelves'
 import { createSupabaseServerClient } from '../../lib/supabase/server'
 
-type BackupRestoreResult = {
+export type BackupRestoreResult = {
+  alreadyRestored: number
+  conflicted: number
   error: string | null
   failed: number
   invalid: number
@@ -38,6 +46,7 @@ type ExistingItemLookup = {
 }
 
 type ValidatedBackupRestoreItem = {
+  sourceId: string
   completedAt: string | null
   createdAt: string | null
   externalId: string | null
@@ -56,9 +65,11 @@ type ValidatedBackupRestoreItem = {
   title: string
   totalProgress: number | null
   type: MediaType
+  volumeProgress?: number | null
 }
 
 type RestoreInsertRow = {
+  id: string
   completed_at: string | null
   created_at?: string
   external_rating_label: string | null
@@ -76,23 +87,10 @@ type RestoreInsertRow = {
   total_progress: number | null
   type: MediaType
   user_id: string
-}
-
-type RestoreInsertRowWithExternalMetadata = RestoreInsertRow & {
-  external_id?: string | null
-  external_source?: string | null
+  volume_progress?: number | null
 }
 
 const MAX_RESTORE_ITEMS = 2000
-
-function isMissingColumnError(message?: string | null) {
-  return Boolean(
-    message &&
-      (/column .* does not exist/i.test(message) ||
-        /Could not find the .* column/i.test(message) ||
-        /schema cache/i.test(message))
-  )
-}
 
 function sanitizeText(value: unknown, options?: { maxLength?: number; preserveWhitespace?: boolean }) {
   if (typeof value !== 'string') {
@@ -179,6 +177,7 @@ function validateBackupRestoreItem(value: unknown): ValidatedBackupRestoreItem |
   if (!allowedStatuses.includes(status as (typeof allowedStatuses)[number])) {
     return null
   }
+  if (item.volume_progress != null && (!usesChapterProgress(type) || !isVolumeProgress(item.volume_progress))) return null
 
   const progress = normalizeInteger(item.progress, { min: 0 }) ?? 0
   const totalProgress = normalizeInteger(item.total_progress, { min: 1 })
@@ -190,6 +189,7 @@ function validateBackupRestoreItem(value: unknown): ValidatedBackupRestoreItem |
   const nextStatus = isMovieType(type) && nextProgress >= 1 ? 'Completed' : status
 
   return {
+    sourceId: sanitizeText(item.id).toLowerCase(),
     completedAt: normalizeDate(item.completed_at),
     createdAt: normalizeDate(item.created_at),
     externalId: sanitizeText(item.external_id ?? '', { maxLength: 120 }) || null,
@@ -210,12 +210,16 @@ function validateBackupRestoreItem(value: unknown): ValidatedBackupRestoreItem |
     status: nextStatus,
     title,
     totalProgress: movieTotalProgress,
+    ...(Object.prototype.hasOwnProperty.call(item, 'volume_progress')
+      ? { volumeProgress: isVolumeProgress(item.volume_progress) && usesChapterProgress(type) ? item.volume_progress : null }
+      : {}),
     type: type as MediaType,
   }
 }
 
 function toRestoreInsertRow(item: ValidatedBackupRestoreItem, userId: string): RestoreInsertRow {
   return {
+    id: item.sourceId,
     completed_at: item.completedAt,
     ...(item.createdAt ? { created_at: item.createdAt } : {}),
     external_rating_label: item.externalRatingLabel,
@@ -233,25 +237,7 @@ function toRestoreInsertRow(item: ValidatedBackupRestoreItem, userId: string): R
     total_progress: item.totalProgress,
     type: item.type,
     user_id: userId,
-  }
-}
-
-function toCompatibilityRestoreRow(row: RestoreInsertRow) {
-  return {
-    completed_at: row.completed_at,
-    ...(row.created_at ? { created_at: row.created_at } : {}),
-    favorite: row.favorite,
-    genres: row.genres,
-    image_url: row.image_url,
-    notes: row.notes,
-    progress: row.progress,
-    rating: row.rating,
-    started_at: row.started_at,
-    status: row.status,
-    title: row.title,
-    total_progress: row.total_progress,
-    type: row.type,
-    user_id: row.user_id,
+    ...(item.volumeProgress !== undefined ? { volume_progress: item.volumeProgress } : {}),
   }
 }
 
@@ -266,231 +252,93 @@ async function revalidateBackupRestorePaths(userId: string) {
   }
 }
 
-export async function restoreBackupItemsAction(
-  candidates: VaultExportItem[]
-): Promise<BackupRestoreResult> {
+export async function restoreBackupItemsAction(candidates: VaultExportItem[]): Promise<BackupRestoreResult> {
+  const result: BackupRestoreResult = { alreadyRestored: 0, conflicted: 0, error: null,
+    failed: 0, invalid: 0, restored: 0, skipped: 0, success: false, usedExternalIdColumns: true }
   const user = await getCurrentUser()
-
-  if (!user) {
-    return {
-      error: 'Please sign in before restoring a backup.',
-      failed: 0,
-      invalid: 0,
-      restored: 0,
-      skipped: 0,
-      success: false,
-      usedExternalIdColumns: false,
-    }
+  if (!user) return { ...result, error: 'Please sign in before restoring a backup.' }
+  if (!Array.isArray(candidates) || !candidates.length || candidates.length > MAX_RESTORE_ITEMS) {
+    return { ...result, error: 'Select between 1 and 2000 backup items.' }
   }
-
-  if (!Array.isArray(candidates) || candidates.length === 0) {
-    return {
-      error: 'Select at least one backup item to restore.',
-      failed: 0,
-      invalid: 0,
-      restored: 0,
-      skipped: 0,
-      success: false,
-      usedExternalIdColumns: false,
-    }
+  // Persist source identity in the existing primary key. Never use import/title
+  // heuristics or a new random UUID: separate requests must resolve the same row.
+  const ids = new Set<string>()
+  const valid: Array<{ item: ValidatedBackupRestoreItem; candidate: VaultExportItem }> = []
+  for (const candidate of candidates) {
+    const item = validateBackupRestoreItem(candidate)
+    if (!item) { result.invalid++; continue }
+    if (!isBackupId(item.sourceId) || candidate.id !== item.sourceId || ids.has(item.sourceId)) { result.conflicted++; continue }
+    ids.add(item.sourceId)
+    valid.push({ item, candidate })
   }
-
-  if (candidates.length > MAX_RESTORE_ITEMS) {
-    return {
-      error: `Please restore ${MAX_RESTORE_ITEMS} items or fewer at once.`,
-      failed: candidates.length,
-      invalid: 0,
-      restored: 0,
-      skipped: 0,
-      success: false,
-      usedExternalIdColumns: false,
-    }
-  }
-
-  const validatedItems = candidates
-    .map(validateBackupRestoreItem)
-    .filter((item): item is ValidatedBackupRestoreItem => item !== null)
-  const invalid = candidates.length - validatedItems.length
-
-  if (validatedItems.length === 0) {
-    return {
-      error: 'No valid Media Vault items were found in the selected backup.',
-      failed: 0,
-      invalid,
-      restored: 0,
-      skipped: 0,
-      success: false,
-      usedExternalIdColumns: false,
-    }
-  }
-
+  // Do not partially process a malformed/ambiguous selection.
+  if (result.invalid || result.conflicted) return { ...result,
+    error: 'Restore selection has invalid or repeated/missing source UUIDs. Resolve these conflicts before retrying.' }
   const supabase = createSupabaseServerClient(user.accessToken)
-  const existingWithExternalResult = await readAllOwnedBackupItems<ExistingItemLookup>(
-    supabase, user.id, 'id, title, type, external_source, external_id'
-  )
-
-  let usedExternalIdColumns = !existingWithExternalResult.error
-  let existingRows: ExistingItemLookup[] = existingWithExternalResult.data ?? []
-
-  if (existingWithExternalResult.error) {
-    if (!isMissingColumnError(existingWithExternalResult.error.message)) {
-      return {
-        error: 'Could not check existing vault items. Nothing was restored.',
-        failed: validatedItems.length,
-        invalid,
-        restored: 0,
-        skipped: 0,
-        success: false,
-        usedExternalIdColumns: false,
+  const existing = await readAllOwnedBackupItems<ExistingItemLookup>(supabase, user.id, 'id, title, type, external_source, external_id').catch(() => ({data: null, error: {message: 'Unavailable'}}))
+  if (existing.error) return { ...result, failed: valid.length, error: 'Could not verify owned restore identities. Nothing was restored.' }
+  const owned = new Map((existing.data ?? []).map(row => [row.id, row]))
+  const workLinks = valid.some(row => row.candidate.work_identity) ? await getOwnedWorkLinks().catch(() => ({links: [], error: {message: 'Unavailable'}})) : { links: [], error: null }
+  if (workLinks.error) return { ...result, failed: valid.length, error: 'Could not verify owned work identities. Nothing was restored.' }
+  const links = [...workLinks.links]
+  for (const { item, candidate } of valid) {
+    try {
+      const identity = candidate.work_identity ? parseBackupWorkIdentity(candidate.work_identity, item.type) : null
+      const link = links.find(link => link.itemId === item.sourceId)
+      const otherLink = identity && links.find(link => link.identity.mediaType === identity.mediaType &&
+        independentWorkKey(link.identity) === independentWorkKey(identity) && link.itemId !== item.sourceId)
+      if (otherLink || (link && (!identity || independentWorkKey(link.identity) !== independentWorkKey(identity))) ||
+        (identity && owned.has(item.sourceId) && owned.get(item.sourceId)?.type !== item.type)) {
+        result.conflicted++; continue
       }
-    }
-
-    const existingTitleResult = await readAllOwnedBackupItems<ExistingItemLookup>(
-      supabase, user.id, 'id, title, type'
-    )
-
-    usedExternalIdColumns = false
-    existingRows = existingTitleResult.data ?? []
-
-    if (existingTitleResult.error) {
-      return {
-        error: 'Could not check existing vault items. Nothing was restored.',
-        failed: validatedItems.length,
-        invalid,
-        restored: 0,
-        skipped: 0,
-        success: false,
-        usedExternalIdColumns: false,
+      const existed = owned.has(item.sourceId)
+      const key = getBackupExternalKey(candidate)
+      // Old restores used random IDs. A plausible pre-existing match is a
+      // conflict, never proof of identity (and never a reason to overwrite).
+      if (!existed && (existing.data ?? []).some(row => {
+        if (ids.has(row.id)) return false // A known different source UUID, including a partial restore.
+        const otherKey = getBackupExternalKey(row)
+        return (key && otherKey === key) || (row.type === item.type &&
+          row.title?.normalize('NFKC').trim().toLowerCase() === item.title.normalize('NFKC').trim().toLowerCase() &&
+          (!key || !otherKey))
+      })) { result.conflicted++; continue }
+      if (!existed) {
+        const saved = await supabase.from('items').insert({ ...toRestoreInsertRow(item, user.id),
+          external_source: item.externalSource, external_id: item.externalId }).select('id').single()
+        if (saved.error || saved.data?.id !== item.sourceId) {
+          // A global UUID collision may belong to another account. Do not inspect
+          // that row or retry with another identity. Also safe after lost replies.
+          if (saved.error?.code === '23505') result.conflicted++
+          else result.failed++
+          continue
+        }
+        owned.set(item.sourceId, { id: item.sourceId, type: item.type })
       }
+      if (identity && !link) {
+        const savedLink = await supabase.from('item_work_links').insert({ item_id: item.sourceId,
+          user_id: user.id, source: identity.source, work_id: identity.id, media_type: item.type }).select('item_id').single()
+        if (savedLink.error || savedLink.data?.item_id !== item.sourceId) {
+          if (savedLink.error?.code === '23505') result.conflicted++
+          else result.failed++
+          continue
+        }
+        links.push({ itemId: item.sourceId, identity })
+      }
+      if (existed) result.alreadyRestored++
+      else result.restored++
+    } catch {
+      result.failed++ // Commit may have happened. Retry uses the same persisted UUID.
     }
   }
-
-  const duplicates = createImportDuplicateTracker(existingRows)
-  const rowsToInsert: RestoreInsertRowWithExternalMetadata[] = []
-  let skipped = 0
-
-  for (const item of validatedItems) {
-    const identityRow = { title: item.title, type: item.type,
-      external_source: usedExternalIdColumns ? item.externalSource : null,
-      external_id: usedExternalIdColumns ? item.externalId : null }
-    if (duplicates.has(identityRow)) {
-      skipped += 1
-      continue
-    }
-    duplicates.add(identityRow)
-
-    const row = toRestoreInsertRow(item, user.id)
-    rowsToInsert.push(
-      usedExternalIdColumns && item.externalSource
-        ? {
-            ...row,
-            external_id: item.externalId,
-            external_source: item.externalSource,
-          }
-        : row
-    )
-  }
-
-  if (rowsToInsert.length === 0) {
-    return {
-      error: null,
-      failed: 0,
-      invalid,
-      restored: 0,
-      skipped,
-      success: true,
-      usedExternalIdColumns,
-    }
-  }
-
-  // Legacy undated rows must use the DB default, not NULL in a mixed bulk insert.
-  const fullInsert = await supabase
-    .from('items')
-    .insert(rowsToInsert, { defaultToNull: false })
-    .select('id')
-
-  if (!fullInsert.error) {
-    await revalidateBackupRestorePaths(user.id)
-    const restored = fullInsert.data?.length ?? 0
-    return {
-      error: restored === rowsToInsert.length ? null : 'Not all restored items were confirmed. Refresh your vault before retrying.',
-      failed: Math.max(0, rowsToInsert.length - restored),
-      invalid,
-      restored,
-      skipped,
-      success: restored === rowsToInsert.length,
-      usedExternalIdColumns,
-    }
-  }
-
-  if (!isMissingColumnError(fullInsert.error.message)) {
-    return {
-      error: 'Could not restore the selected items. Please try again.',
-      failed: rowsToInsert.length,
-      invalid,
-      restored: 0,
-      skipped,
-      success: false,
-      usedExternalIdColumns,
-    }
-  }
-
-  const compatibilityRows = rowsToInsert.map((row) => {
-    const compatibilityRow = toCompatibilityRestoreRow(row)
-
-    if (!usedExternalIdColumns || !row.external_source) {
-      return compatibilityRow
-    }
-
-    return {
-      ...compatibilityRow,
-      external_id: row.external_id ?? null,
-      external_source: row.external_source,
-    }
-  })
-  let compatibilityInsert = await supabase
-    .from('items')
-    .insert(compatibilityRows, { defaultToNull: false })
-    .select('id')
-
-  if (compatibilityInsert.error && usedExternalIdColumns && isMissingColumnError(compatibilityInsert.error.message)) {
-    const rowsWithoutExternalMetadata = rowsToInsert.map((row) =>
-      toCompatibilityRestoreRow(row)
-    )
-    compatibilityInsert = await supabase
-      .from('items')
-      .insert(rowsWithoutExternalMetadata, { defaultToNull: false })
-      .select('id')
-    usedExternalIdColumns = false
-  }
-
-  if (compatibilityInsert.error) {
-    return {
-      error: 'Could not restore the selected items with this database schema.',
-      failed: rowsToInsert.length,
-      invalid,
-      restored: 0,
-      skipped,
-      success: false,
-      usedExternalIdColumns,
-    }
-  }
-
+  result.success = result.failed === 0 && result.conflicted === 0
+  if (!result.success) result.error = 'Restore is incomplete. Resolve UUID/work-identity conflicts or retry failed records. Some changes may have saved; existing records were not overwritten.'
+  // A linkage/transport failure can follow a committed item insert.
   await revalidateBackupRestorePaths(user.id)
-  const restored = compatibilityInsert.data?.length ?? 0
-  return {
-    error: restored === compatibilityRows.length ? null : 'Not all restored items were confirmed. Refresh your vault before retrying.',
-    failed: Math.max(0, compatibilityRows.length - restored),
-    invalid,
-    restored,
-    skipped,
-    success: restored === compatibilityRows.length,
-    usedExternalIdColumns,
-  }
+  return result
 }
 
 export async function previewBackupAction() {
-  const result = await getItemsForBackupExport()
+  const result = await getItemsForBackupExport({includeWorkIdentity:true})
   if (result.error) {
     throw new Error(result.error.message)
   }
@@ -498,5 +346,7 @@ export async function previewBackupAction() {
   const items = ((result.data ?? []) as MediaItemRecord[]).map(toMediaItem)
   const collections = await getCollectionsForBackupExport(items.map((item) => item.id))
   if (collections.error) throw new Error(collections.error)
-  return createBackupPayload(items, collections.lists)
+  const history = await getHistoryForBackupExport(items)
+  if (history.error || !history.history) throw new Error(history.error ?? 'Progress history could not be confirmed. Private JSON export was cancelled.')
+  return createBackupPayload(items, collections.lists, 'private-backup', history.history)
 }

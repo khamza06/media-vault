@@ -20,7 +20,7 @@ describe('CSV preview validation before dispatch', () => {
     fireEvent.change(document.querySelector('#csv-import-file')!, { target: { files: { item: () => file } } })
     await screen.findByText('Valid', { exact: true })
     for (const title of ['Bad number', 'Short', 'Extra']) {
-      expect(screen.queryByRole('checkbox', { name: 'Select ' + title })).toBeNull()
+      expect((screen.getByRole('checkbox', { name: 'Select ' + title }) as HTMLInputElement).disabled).toBe(true)
     }
     fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
     fireEvent.click(screen.getByRole('button', { name: 'Import selected CSV rows' }))

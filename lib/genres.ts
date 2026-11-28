@@ -1,4 +1,4 @@
-import type { Locale } from './i18n'
+import type { CatalogLanguage } from './metadata-language'
 
 const GENRE_LABELS = {
   Action: { en: 'Action', ru: 'Экшен' },
@@ -176,7 +176,7 @@ export function resolveCanonicalGenre(value: string) {
   return GENRE_SYNONYMS[normalized] ?? titleCase(value.trim())
 }
 
-export function translateGenre(value: string, locale: Locale) {
+export function translateGenre(value: string, locale: CatalogLanguage) {
   const canonical = resolveCanonicalGenre(value)
 
   if (!canonical) {
@@ -198,11 +198,11 @@ export function normalizeGenreList(genres: string[]) {
   )
 }
 
-export function localizeGenreList(genres: string[], locale: Locale) {
+export function localizeGenreList(genres: string[], locale: CatalogLanguage) {
   return normalizeGenreList(genres).map((genre) => translateGenre(genre, locale))
 }
 
-export function localizeGenreCsv(value: string, locale: Locale) {
+export function localizeGenreCsv(value: string, locale: CatalogLanguage) {
   return localizeGenreList(
     value
       .split(',')

@@ -1,3 +1,4 @@
+vi.mock('server-only', () => ({}))
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ getCurrentUser: vi.fn(), from: vi.fn(), update: vi.fn(), eq: vi.fn(), findAniListImportMetadata: vi.fn(), getTmdbCandidateById: vi.fn(), searchTmdbCandidatesByType: vi.fn(), revalidatePath: vi.fn() }))
@@ -25,40 +26,40 @@ beforeEach(() => {
 })
 
 describe('metadata refresh writes', () => {
-  it('uses stored identity, scopes every write to the owner and only updates metadata', async () => {
-    const result = await refreshCurrentUserItemMetadata()
-    expect(result).toMatchObject({ checked: 1, updated: 1, ratingsAdded: 1, coversAdded: 0, totalsUpdated: 0 })
-    expect(mocks.findAniListImportMetadata).toHaveBeenCalledWith(ownedItem.title, 'Anime', { anilistId: '20', malId: null, strictTitleMatch: true })
-    expect(mocks.eq).toHaveBeenCalledWith('id', ownedItem.id)
-    expect(mocks.eq).toHaveBeenCalledWith('user_id', 'fixture-owner')
-    const row = mocks.update.mock.calls[0][0] as Record<string, unknown>
-    expect(row).toMatchObject({ external_rating_label: 'AniList', external_rating_value: 8.3, genres: expect.arrayContaining(['Drama', 'Action']) })
-    for (const field of ['notes', 'progress', 'status', 'rating', 'favorite', 'image_url', 'total_progress']) {
-      expect(row).not.toHaveProperty(field)
-    }
+  it('preserves all local anime tracking and metadata without lookup or writes', async () => {
+    const before = JSON.stringify(ownedItem)
+    expect(await refreshCurrentUserItemMetadata()).toMatchObject({ checked: 1, updated: 0, skipped: 1, error: expect.stringContaining('disabled by policy') })
+    expect(mocks.findAniListImportMetadata).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(JSON.stringify(ownedItem)).toBe(before)
   })
 
-  it('uses saved TMDB IDs instead of title search', async () => {
-    const query = mocks.from()
-    query.order.mockResolvedValue({ data: [{ ...ownedItem, type: 'Movie', external_source: 'tmdb', external_id: 'tmdb:movie:27205' }], error: null })
-    mocks.getTmdbCandidateById.mockResolvedValue({ title: 'Inception', genres: '', externalRatingValue: 8.3, imageUrl: '', totalProgress: '1' })
-    await refreshCurrentUserItemMetadata()
-    expect(mocks.getTmdbCandidateById).toHaveBeenCalledWith(27205, 'movie')
+  it('does not refresh TMDB data or overwrite any personal fields while rights are unresolved',async()=>{
+    mocks.from().order.mockResolvedValue({data:[{...ownedItem,type:'Movie',external_source:'tmdb',external_id:'1'}],error:null})
+    expect(await refreshCurrentUserItemMetadata()).toMatchObject({skipped:1,updated:0})
+    expect(mocks.getTmdbCandidateById).not.toHaveBeenCalled()
     expect(mocks.searchTmdbCandidatesByType).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
   })
-
   it('does not update when the provider cannot identify an item', async () => {
     mocks.findAniListImportMetadata.mockResolvedValue(null)
     expect(await refreshCurrentUserItemMetadata()).toMatchObject({ skipped: 1, updated: 0 })
     expect(mocks.update).not.toHaveBeenCalled()
   })
 
-  it('uses a selected Jikan MAL ID without treating its cleanup source as a MAL import', async () => {
-    const query = mocks.from()
-    query.order.mockResolvedValue({ data: [{ ...ownedItem, external_source: 'jikan', external_id: 'jikan:anime:1' }], error: null })
-    await refreshCurrentUserItemMetadata()
-    expect(mocks.findAniListImportMetadata).toHaveBeenCalledWith(ownedItem.title, 'Anime', { anilistId: null, malId: '1', strictTitleMatch: true })
-    expect(mocks.update.mock.calls[0][0]).not.toHaveProperty('external_source')
+  it('never routes a legacy Jikan identity through AniList enrichment', async () => {
+    mocks.from().order.mockResolvedValue({ data: [{ ...ownedItem, external_source: 'jikan', external_id: 'jikan:anime:1' }], error: null })
+    expect(await refreshCurrentUserItemMetadata()).toMatchObject({ skipped: 1, updated: 0 })
+    expect(mocks.findAniListImportMetadata).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it.each(['anilist', 'jikan', 'myanimelist', 'shikimori', 'kitsu', 'unknown'])('does not substitute TMDB refresh for a movie linked to %s', async external_source => {
+    mocks.from().order.mockResolvedValue({ data: [{ ...ownedItem, type: 'Movie', external_source }], error: null })
+    expect(await refreshCurrentUserItemMetadata()).toMatchObject({ skipped: 1, updated: 0 })
+    expect(mocks.getTmdbCandidateById).not.toHaveBeenCalled()
+    expect(mocks.searchTmdbCandidatesByType).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
   })
 
   it('does not access items for guests', async () => {

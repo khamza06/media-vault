@@ -5,8 +5,9 @@ vi.mock('next/cache', () => mocks)
 import { discardInvalidProviderCache, publicProviderCacheOptions, publicProviderCacheTag } from '../lib/provider-cache'
 import { findAniListImportMetadata, getAniListProviderDetails } from '../lib/anilist-import-enrichment'
 import { getTmdbCandidateById, getTmdbProviderDetails, searchTmdbCandidatesByType } from '../lib/catalog-search'
+const toUrl = (input: RequestInfo | URL) => new URL(input instanceof Request ? input.url : input)
 
-beforeEach(() => vi.stubEnv('NEXT_PUBLIC_TMDB_API_KEY', 'fixture-key-not-real'))
+beforeEach(() => vi.stubEnv('TMDB_READ_ACCESS_TOKEN', 'fixture-token-not-real'))
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 describe('public metadata-only upstream caching', () => {
   it('keys by provider namespace, media type and ID with finite TTLs, never vault/account data', () => {
@@ -15,44 +16,37 @@ describe('public metadata-only upstream caching', () => {
     expect(publicProviderCacheTag('tmdb', 'movie', 1)).not.toBe(publicProviderCacheTag('tmdb', 'tv', 1))
     expect(publicProviderCacheTag('anilist', 'ANIME', 1)).not.toBe(publicProviderCacheTag('anilist-mal', 'ANIME', 1))
   })
-  it('opts in only for the on-demand AniList panel, keeping imports/refresh fresh', async () => {
-    const fetchMock = vi.fn(async () => Response.json({ data: { Media: { id: 20, type: 'ANIME', averageScore: 83 } } }))
+  it('denies AniList details and refresh before transport or cache lookup', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchMock)
-    await getAniListProviderDetails(20, 'Anime', false)
-    await findAniListImportMetadata('Fixture', 'Anime', { anilistId: '20' })
-    expect(fetchMock.mock.calls).toHaveLength(2)
-    const panel = vi.mocked(fetch).mock.calls[0][1]
-    const refresh = vi.mocked(fetch).mock.calls[1][1]
-    expect(panel).toMatchObject({ cache: 'force-cache', next: { revalidate: 3600 } })
-    expect(panel?.headers).toEqual({ Accept: 'application/json', 'Content-Type': 'application/json' })
-    expect(refresh?.cache).toBe('no-store')
-    expect(refresh).not.toHaveProperty('next')
+    await expect(getAniListProviderDetails(20, 'Anime', false)).rejects.toMatchObject({ code: 'provider-policy-disabled' })
+    await expect(findAniListImportMetadata('Fixture', 'Anime', { anilistId: '20' })).rejects.toMatchObject({ code: 'provider-policy-disabled' })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
-  it('expires GraphQL HTTP-200 errors, wrong identities and malformed JSON instead of retaining empty failure results', async () => {
-    for (const response of [Response.json({ errors: [{ message: 'Unavailable' }] }), Response.json({ data: { Media: { id: 99, type: 'ANIME' } } }), new Response('not JSON')]) {
-      vi.stubGlobal('fetch', vi.fn(async () => response))
-      expect(await getAniListProviderDetails(20, 'Anime', false)).toBeNull()
-    }
-    expect(mocks.revalidateTag).toHaveBeenCalledTimes(3)
-    expect(mocks.revalidateTag).toHaveBeenCalledWith('mv-provider:v1:anilist:ANIME:20', { expire: 0 })
+  it('does not inspect responses or invalidate provider cache when AniList is denied', async () => {
+    const fetchMock = vi.fn(async () => new Response('not JSON'))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(getAniListProviderDetails(20, 'Anime', false)).rejects.toMatchObject({ code: 'provider-policy-disabled' })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(mocks.revalidateTag).not.toHaveBeenCalled()
   })
-  it('keeps TMDB ID preview/refresh uncached while About uses the public cache', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ title: 'Fixture', runtime: 90 })))
-    await getTmdbProviderDetails(1, 'movie')
-    await getTmdbCandidateById(1, 'movie')
-    expect(vi.mocked(fetch).mock.calls[0][1]).toMatchObject({ cache: 'force-cache', next: { revalidate: 3600 } })
-    expect(vi.mocked(fetch).mock.calls[1][1]).toMatchObject({ cache: 'no-store' })
+  it('loads TMDB details and ID lookup without persistent cache access', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async input => toUrl(input).pathname === '/3/configuration'
+      ? Response.json({ images: { secure_base_url: 'https://image.tmdb.org/t/p/' } })
+      : Response.json({ id: 1, title: 'Fixture', release_date: '2020-01-01', genres: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(getTmdbProviderDetails(1, 'movie')).resolves.toMatchObject({ provider: 'TMDB' })
+    await expect(getTmdbCandidateById(1, 'movie')).resolves.toMatchObject({ id: 'tmdb:movie:1' })
+    expect(fetchMock).toHaveBeenCalled()
+    expect(mocks.revalidateTag).not.toHaveBeenCalled()
   })
-  it('caches only public TMDB genre taxonomy, not title search queries', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => Response.json(String(url).includes('/genre/') ? { genres: [{ id: 1, name: 'Action' }] } : { results: [] })))
-    await searchTmdbCandidatesByType(['Fixture'], 'movie', { includeDetails: false })
-    expect(vi.mocked(fetch).mock.calls[0][1]).toMatchObject({ cache: 'force-cache', next: { revalidate: 21600 } })
-    expect(vi.mocked(fetch).mock.calls[1][1]).toMatchObject({ cache: 'no-store' })
+  it('allows TMDB title search with the read access token', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ page: 1, total_pages: 1, results: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(searchTmdbCandidatesByType(['Fixture'], 'movie', { includeDetails: false })).resolves.toEqual([])
+    expect(fetchMock).toHaveBeenCalled()
   })
-  it('expires invalid TMDB payloads and tolerates standalone probes without a Next cache context', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: false })))
-    expect(await getTmdbProviderDetails(1, 'movie')).toBeNull()
-    expect(mocks.revalidateTag).toHaveBeenCalledWith('mv-provider:v1:tmdb:movie:1', { expire: 0 })
+  it('tolerates standalone cache invalidation probes without a Next cache context', () => {
     mocks.revalidateTag.mockImplementationOnce(() => { throw new Error('No cache context') })
     expect(() => discardInvalidProviderCache('tmdb', 'tv', 1)).not.toThrow()
   })

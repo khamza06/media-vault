@@ -1,0 +1,209 @@
+{
+  "purpose": "Local regression only. This file is not a rights grant or Hosted Beta seed.",
+  "verifiedDate": "2026-11-22",
+  "isbn10Method": "Normalized ISBN-10 checked independently and cross-checked against the ISBN-13 stem.",
+  "works": [
+    {
+      "id": "df7c2e12-d59b-5381-b36e-5baff4326816",
+      "key": "hobbit",
+      "title": "The Hobbit",
+      "authors": [
+        "J. R. R. Tolkien"
+      ],
+      "language": "en",
+      "aliases": [
+        {
+          "id": "40edbcf1-b52e-5238-a258-3ceb745f2fe0",
+          "language": "en",
+          "title": "The Hobbit, or There and Back Again",
+          "source": "https://ppl.catalog.yln.info/Record/421932"
+        },
+        {
+          "id": "2d226895-a4c2-5779-a957-295110ecf0d9",
+          "language": "ru",
+          "title": "Хоббит, или Туда и Обратно",
+          "source": "https://search.rsl.ru/ru/record/01007528299"
+        }
+      ],
+      "editions": [
+        {
+          "id": "56a42cbe-6e3a-5cc8-b1f1-6a5bbbd27df2",
+          "isbnId": "8d1c058a-9912-5277-985a-a406505c0a73",
+          "title": "The Hobbit",
+          "isbn13": "9780547928227",
+          "isbn10": "054792822X",
+          "publisher": "Mariner Books (Houghton Mifflin Harcourt)",
+          "publicationDate": "2012-09",
+          "language": "en",
+          "format": "Paperback",
+          "pageCount": null,
+          "sources": [
+            "https://edelweiss-assets.abovethetreeline.com/HM/pdfs/HMH_Catalog_Fall12_owres_Hobbit.pdf",
+            "https://ppl.catalog.yln.info/Record/421932",
+            "https://www.bvsbuchverlag.ch/detail/a217bcd75c6cb9ca6944581c1ea211a7"
+          ],
+          "cover": {
+            "availability": "SHOWN_ON_SOURCE",
+            "evidenceUrl": "https://www.bvsbuchverlag.ch/detail/a217bcd75c6cb9ca6944581c1ea211a7",
+            "reusePermission": "UNVERIFIED",
+            "fixturePath": null
+          }
+        },
+        {
+          "id": "bd6997d8-03e6-5b80-a230-4d968af617d9",
+          "isbnId": "f3dc9a30-5d4d-5519-ad4b-c24c285ee800",
+          "title": "Хоббит, или Туда и Обратно",
+          "isbn13": "9785170838912",
+          "isbn10": "5170838913",
+          "publisher": "АСТ",
+          "publicationDate": "2014",
+          "language": "ru",
+          "format": "Hardcover",
+          "pageCount": null,
+          "sources": [
+            "https://search.rsl.ru/ru/record/01007528299",
+            "https://www.labirint.ru/books/446833/"
+          ],
+          "cover": {
+            "availability": "SHOWN_ON_SOURCE",
+            "evidenceUrl": "https://www.labirint.ru/books/446833/",
+            "reusePermission": "UNVERIFIED",
+            "fixturePath": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "be582fa1-cbd7-590b-8973-52eb16150c52",
+      "key": "philosophers-stone",
+      "title": "Harry Potter and the Philosopher's Stone",
+      "authors": [
+        "J. K. Rowling"
+      ],
+      "language": "en",
+      "aliases": [
+        {
+          "id": "00ef6adf-cb96-572f-8e37-f33409b710d1",
+          "language": "ru",
+          "title": "Гарри Поттер и философский камень",
+          "source": "https://search.rsl.ru/ru/record/01000742033"
+        }
+      ],
+      "editions": [
+        {
+          "id": "da36135c-dc67-50a2-a7be-2e548b594f57",
+          "isbnId": "2a37baa1-b92d-5d59-bdcb-ef27b77147d2",
+          "title": "Harry Potter and the Philosopher's Stone",
+          "isbn13": "9781408855652",
+          "isbn10": "1408855658",
+          "publisher": "Bloomsbury Publishing",
+          "publicationDate": "2014-09-01",
+          "language": "en",
+          "format": "Paperback",
+          "pageCount": 352,
+          "sources": [
+            "https://www.bloomsbury.com/uk/harry-potter-and-the-philosophers-stone-9781408855652/",
+            "https://library.britishcouncil.org/cgi-bin/koha/opac-detail.pl?biblionumber=4594"
+          ],
+          "cover": {
+            "availability": "SHOWN_ON_SOURCE",
+            "evidenceUrl": "https://www.bloomsbury.com/uk/harry-potter-and-the-philosophers-stone-9781408855652/",
+            "reusePermission": "UNVERIFIED",
+            "fixturePath": null
+          }
+        },
+        {
+          "id": "93c98669-270c-5abf-b4fa-663326eab61e",
+          "isbnId": "21e6a100-cb02-5be2-a4da-18220e74bc2d",
+          "title": "Harry Potter and the Philosopher's Stone",
+          "isbn13": "9781408845646",
+          "isbn10": "1408845644",
+          "publisher": "Bloomsbury Children's Books",
+          "publicationDate": "2015-10-06",
+          "language": "en",
+          "format": "Illustrated hardback",
+          "pageCount": 256,
+          "sources": [
+            "https://www.bloomsbury.com/uk/harry-potter-and-the-philosophers-stone-9781408845646/",
+            "https://olf.ch/upload/English%20Books%20Catalogue%20Autumn%20-%20Winter%202015.pdf"
+          ],
+          "cover": {
+            "availability": "SHOWN_ON_SOURCE",
+            "evidenceUrl": "https://www.bloomsbury.com/uk/harry-potter-and-the-philosophers-stone-9781408845646/",
+            "reusePermission": "UNVERIFIED",
+            "fixturePath": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "321d0968-7d56-5135-a69b-c94fe914300d",
+      "key": "nineteen-eighty-four",
+      "title": "Nineteen Eighty-Four",
+      "authors": [
+        "George Orwell"
+      ],
+      "language": "en",
+      "aliases": [
+        {
+          "id": "8672e5f6-1b6d-5d7d-b9fa-50d97162ad3c",
+          "language": "en",
+          "title": "1984",
+          "source": "https://www.penguin.co.uk/books/56487/1984-by-orwell-george/9780141036144"
+        },
+        {
+          "id": "4dcb117b-7d66-5714-8899-2b062057ca43",
+          "language": "ru",
+          "title": "1984",
+          "source": "https://ast.ru/book/1984-130417/"
+        }
+      ],
+      "editions": [
+        {
+          "id": "1a38c2b4-c2f8-5ddd-b7ab-77f8a08415a0",
+          "isbnId": "2721994d-8a3c-5d6e-86f1-b0824dc8da1c",
+          "title": "1984",
+          "isbn13": "9780141036144",
+          "isbn10": "0141036141",
+          "publisher": "Penguin Books",
+          "publicationDate": "2008-07-03",
+          "language": "en",
+          "format": "Paperback",
+          "pageCount": null,
+          "sources": [
+            "https://www.penguin.co.uk/books/56487/1984-by-orwell-george/9780141036144",
+            "https://catalogue.miuc.org/bib/1046"
+          ],
+          "cover": {
+            "availability": "SHOWN_ON_SOURCE",
+            "evidenceUrl": "https://www.penguin.co.uk/books/56487/1984-by-orwell-george/9780141036144",
+            "reusePermission": "UNVERIFIED",
+            "fixturePath": null
+          }
+        },
+        {
+          "id": "b426f270-0790-587c-9bc9-820461565a29",
+          "isbnId": "66e404fd-3da1-5828-9934-e9727630bb2c",
+          "title": "Nineteen Eighty-Four",
+          "isbn13": "9780141187761",
+          "isbn10": "014118776X",
+          "publisher": "Penguin Classics",
+          "publicationDate": "2004-01-29",
+          "language": "en",
+          "format": "Paperback",
+          "pageCount": 384,
+          "sources": [
+            "https://www.penguin.co.uk/books/57013/nineteen-eighty-four-by-george-orwell/9780141187761",
+            "https://www.foyles.co.uk/book/nineteen-eighty-four/george-orwell/9780141187761"
+          ],
+          "cover": {
+            "availability": "SHOWN_ON_SOURCE",
+            "evidenceUrl": "https://www.penguin.co.uk/books/57013/nineteen-eighty-four-by-george-orwell/9780141187761",
+            "reusePermission": "UNVERIFIED",
+            "fixturePath": null
+          }
+        }
+      ]
+    }
+  ]
+}

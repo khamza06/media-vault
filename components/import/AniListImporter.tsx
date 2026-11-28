@@ -1,4 +1,5 @@
 'use client'
+import { providerAccessAllowed } from '../../lib/provider-capabilities'
 import { translateError } from '../../lib/ui-i18n'
 
 import { ui } from '../../lib/ui-i18n'
@@ -192,6 +193,7 @@ export default function AniListImporter({ canImport = false }: { canImport?: boo
     })
   }
 
+  if (!providerAccessAllowed('anilist', 'user-import')) return <section role="status" className="rounded-xl border border-slate-800 p-5 text-sm">{locale === 'ru' ? 'Импорт по имени AniList недоступен по политике провайдера. Используйте CSV, MyAnimeList XML или ручной ввод.' : 'AniList username import is unavailable by policy. Use CSV, MyAnimeList XML, or manual entry.'}</section>
   return (
     <div className="space-y-5">
       {!canImport ? (

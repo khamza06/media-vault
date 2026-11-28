@@ -7,7 +7,7 @@ import { formatProgressValue, toMediaItem } from '../lib/media'
 const notes = '  # My notes\n\n> Quoted **text**, "unchanged"\n\n- First\n- Second  \n'
 const records = [
   { id: 'fixture-anime', title: 'Example Anime', type: 'Anime', status: 'Completed', rating: 9, progress: 12, total_progress: 12, notes, image_url: 'https://example.com/cover.png', external_source: 'anilist', external_id: '1' },
-  { id: 'fixture-manga', title: 'Example Manga', type: 'Manga', status: 'Reading', rating: null, progress: 4, total_progress: 20, notes: '' },
+  { id: 'fixture-manga', title: 'Example Manga', type: 'Manga', status: 'Reading', rating: null, progress: 4, total_progress: 20, volume_progress: 2, notes: '' },
 ]
 const items = records.map(toMediaItem)
 
@@ -70,6 +70,8 @@ describe('backup regression', () => {
     expect(restored.version).toBe(1)
     expect(restored.items[0].notes).toBe(notes)
     expect(restored.items[0].progress).toBe(12)
+    expect(restored.items[1].volume_progress).toBe(2)
+    expect(mediaItemToInput(restored.items[1]).volumeProgress).toBe('2')
     expect(mediaItemToInput(restored.items[0]).notes).toBe(notes)
     expect(mediaItemToInput(restored.items[0]).progress).toBe('12')
   })
@@ -78,6 +80,13 @@ describe('backup regression', () => {
     const item = recordToVaultExportItem(records[0])
     expect(item.external_source).toBe('anilist')
     expect(item.external_id).toBe('1')
+  })
+  it('omits volume progress from legacy records and includes the optional CSV column', () => {
+    const legacy = recordToVaultExportItem({ id: 'legacy', title: 'Legacy', type: 'Manga', status: 'Reading', progress: 4 })
+    expect(legacy).not.toHaveProperty('volume_progress')
+    expect(mediaItemToInput(legacy)).not.toHaveProperty('volumeProgress')
+    expect(serializeVaultExportCsv(items)).toContain('"Volume Progress"')
+    expect(serializeVaultExportCsv(items)).toContain('"2"')
   })
 
   it('escapes quotes and multiline Markdown in CSV export', () => {

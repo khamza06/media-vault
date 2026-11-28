@@ -1,10 +1,14 @@
-import { formatExternalRatingValue, getAllowedStatuses, type MediaItem, type MediaItemInput, type MediaItemRecord } from './media'
+import { parseBackupHistory, type BackupHistory } from './backup-history'
+import { parseBackupWorkIdentity, type IndependentWorkIdentity } from './independent-work'
+import { projectMetadataRecord, metadataExportNotice, type ExportScope } from './metadata-rights'
+import { formatExternalRatingValue, getAllowedStatuses, isVolumeProgress, usesChapterProgress, type MediaItem, type MediaItemInput, type MediaItemRecord } from './media'
 import { getProviderReference } from './provider-details'
 import type { VaultExportList } from './backup-collections'
 
 const APP_NAME = 'Media Vault'
 
 export type VaultExportItem = {
+  work_identity?: IndependentWorkIdentity
   completed_at: string | null
   created_at: string | null
   external_id?: string | null
@@ -24,27 +28,35 @@ export type VaultExportItem = {
   title: string
   total_progress: number | null
   type: string
+  volume_progress?: number | null
 }
 
 type BackupBase = {
   app: typeof APP_NAME
   exported_at: string
   items: VaultExportItem[]
+  metadata_policy?: ReturnType<typeof metadataExportNotice>
 }
-export type BackupPayload = BackupBase & ({ version: 1 } | { version: 2; lists: VaultExportList[] })
+export type BackupPayload = BackupBase & ({ version: 1 } | { version: 2; lists: VaultExportList[] } | { version: 3; lists: VaultExportList[]; history: BackupHistory })
 
 type RestorableBackupItem = MediaItem | VaultExportItem
 
-export function createBackupPayload(items: RestorableBackupItem[], lists?: VaultExportList[]): BackupPayload {
-  return {
+export function createBackupPayload(items: RestorableBackupItem[], lists?: VaultExportList[], scope: ExportScope = 'private-backup', history?: BackupHistory): BackupPayload {
+  const payload: BackupPayload = {
     app: APP_NAME,
     exported_at: new Date().toISOString(),
-    items: items.map(toVaultExportItem),
+    items: items.map(item => projectExportItem(toVaultExportItem(item), scope)),
+    metadata_policy: metadataExportNotice(scope),
     ...(lists === undefined ? { version: 1 as const } : {
       version: 2 as const,
-      lists: lists.map((list) => ({ id: list.id, name: list.name, description: list.description, item_ids: [...list.item_ids] })),
+      lists: lists.map((list) => ({ id: list.id, name: list.name, description: scope === 'share-export' ? null : list.description, item_ids: [...list.item_ids] })),
     }),
   }
+  if (!history || scope !== 'private-backup') return payload
+  const v3 = { ...payload, version: 3 as const, lists: 'lists' in payload ? payload.lists : [], history }
+  const parsed = parseBackupHistory(v3)
+  if (parsed.error || !parsed.history) throw new Error('Cannot create a complete private history backup. Review the history records and item references.')
+  return { ...v3, history: parsed.history }
 }
 
 export function isBackupPayload(value: unknown): value is BackupPayload {
@@ -53,6 +65,11 @@ export function isBackupPayload(value: unknown): value is BackupPayload {
   }
 
   const payload = value as Partial<BackupPayload>
+  if (payload.metadata_policy?.scope === 'share-export') return false
+  if (payload.version === 3) {
+    const parsed = parseBackupHistory(payload)
+    return !parsed.error && Boolean(parsed.history)
+  }
 
   return Array.isArray(payload.items) && ((payload.version === 1 && (payload.app === undefined || payload.app === APP_NAME)) ||
     (payload.version === 2 && payload.app === APP_NAME && 'lists' in payload && Array.isArray(payload.lists)))
@@ -62,9 +79,11 @@ export function extractBackupItems(value: unknown): unknown[] | null {
   if (Array.isArray(value)) return value
   if (!value || typeof value !== 'object') return null
   const payload = value as Record<string, unknown>
+  if (payload.metadata_policy && typeof payload.metadata_policy === 'object' && 'scope' in payload.metadata_policy && payload.metadata_policy.scope === 'share-export') return null
   if (payload.app !== undefined && payload.app !== APP_NAME) return null
-  if (payload.version !== undefined && payload.version !== 1 && payload.version !== 2) return null
+  if (payload.version !== undefined && payload.version !== 1 && payload.version !== 2 && payload.version !== 3) return null
   if (payload.version === 2 && (payload.app !== APP_NAME || !Array.isArray(payload.lists))) return null
+  if (payload.version === 3 && parseBackupHistory(payload).error) return null
   return Array.isArray(payload.items) ? payload.items : null
 }
 
@@ -81,12 +100,14 @@ export function getBackupExternalKey(item: { type?: string | null; external_sour
 export function getBackupTrackingError(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Invalid backup row.'
   const item = value as Record<string, unknown>
+  if (item.work_identity !== undefined && !parseBackupWorkIdentity(item.work_identity,String(item.type))) return 'Invalid independent work identity.'
   if (item.notes != null && typeof item.notes !== 'string') return 'Notes must be text.'
   if (item.created_at != null && item.created_at !== '' && (
     typeof item.created_at !== 'string' || Number.isNaN(new Date(item.created_at).getTime())
   )) return 'Added date must be a valid timestamp or empty.'
   if (item.progress != null && (typeof item.progress !== 'number' || !Number.isInteger(item.progress) || item.progress < 0)) return 'Progress must be a whole number of 0 or more.'
   if (item.total_progress != null && (typeof item.total_progress !== 'number' || !Number.isInteger(item.total_progress) || item.total_progress < 1)) return 'Total progress must be a positive whole number.'
+  if (item.volume_progress != null && (!usesChapterProgress(String(item.type)) || !isVolumeProgress(item.volume_progress))) return 'Volume progress must be a valid nonnegative manga volume count.'
   const total = item.type === 'Movie' ? 1 : item.total_progress
   if (typeof item.progress === 'number' && typeof total === 'number' && item.progress > total) return 'Progress cannot exceed the total.'
   if (item.rating != null && (typeof item.rating !== 'number' || !Number.isInteger(item.rating) || item.rating < 1 || item.rating > 10)) return 'Rating must be 1-10.'
@@ -97,6 +118,7 @@ export function getBackupTrackingError(value: unknown) {
 
 export function recordToVaultExportItem(record: MediaItemRecord): VaultExportItem {
   const item: VaultExportItem = {
+    ...(record.work_identity ? {work_identity:record.work_identity} : {}),
     completed_at: record.completed_at ?? null,
     created_at: record.created_at ?? null,
     external_rating_label: record.external_rating_label ?? null,
@@ -113,6 +135,7 @@ export function recordToVaultExportItem(record: MediaItemRecord): VaultExportIte
     status: record.status,
     title: record.title,
     total_progress: numberOrNull(record.total_progress),
+    ...(record.volume_progress !== undefined ? { volume_progress: numberOrNull(record.volume_progress) } : {}),
     type: record.type,
   }
 
@@ -142,6 +165,9 @@ export function mediaItemToInput(item: RestorableBackupItem): MediaItemInput {
     status: item.status,
     title: item.title,
     totalProgress: getNumberInputValue(item, 'totalProgress', 'total_progress'),
+    ...((isVaultExportItem(item) ? item.volume_progress : item.volumeProgress) !== undefined
+      ? { volumeProgress: getNumberInputValue(item, 'volumeProgress', 'volume_progress') }
+      : {}),
     type: item.type,
   }
 }
@@ -155,12 +181,12 @@ export function getVaultExportFilename(format: 'json' | 'csv', date = new Date()
   return `media-vault-export-${stamp}.${format}`
 }
 
-export function serializeVaultExportJson(items: RestorableBackupItem[], lists?: VaultExportList[]) {
-  return JSON.stringify(createBackupPayload(items, lists), null, 2)
+export function serializeVaultExportJson(items: RestorableBackupItem[], lists?: VaultExportList[], scope: ExportScope = 'private-backup', history?: BackupHistory) {
+  return JSON.stringify(createBackupPayload(items, lists, scope, history), null, 2)
 }
 
-export function serializeVaultExportCsv(items: RestorableBackupItem[]) {
-  const exportItems = items.map(toVaultExportItem)
+export function serializeVaultExportCsv(items: RestorableBackupItem[], scope: ExportScope = 'private-backup') {
+  const exportItems = items.map(item => projectExportItem(toVaultExportItem(item), scope))
   const headers = [
     'ID',
     'Title',
@@ -168,6 +194,7 @@ export function serializeVaultExportCsv(items: RestorableBackupItem[]) {
     'Status',
     'Progress',
     'Total Progress',
+    'Volume Progress',
     'My Rating',
     'Official Rating',
     'Official Rating Label',
@@ -191,6 +218,7 @@ export function serializeVaultExportCsv(items: RestorableBackupItem[]) {
     item.status,
     item.progress,
     item.total_progress,
+    item.volume_progress,
     item.rating,
     formatExternalRating(item.external_rating_label, item.external_rating_value),
     item.external_rating_label,
@@ -210,19 +238,16 @@ export function serializeVaultExportCsv(items: RestorableBackupItem[]) {
   return [headers, ...rows].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')
 }
 
+function projectExportItem(item: VaultExportItem, scope: ExportScope): VaultExportItem {
+  const projected = projectMetadataRecord(item, scope)
+  return { ...projected, notes: scope === 'share-export' ? '' : item.notes } as VaultExportItem
+}
+
 function toVaultExportItem(item: RestorableBackupItem): VaultExportItem {
-  if (isVaultExportItem(item)) {
-    return {
-      ...item,
-      genres: [...item.genres],
-      notes: item.notes ?? '',
-      progress: numberOrZero(item.progress),
-      rating: numberOrNull(item.rating),
-      total_progress: numberOrNull(item.total_progress),
-    }
-  }
+  if (isVaultExportItem(item)) return recordToVaultExportItem(item)
 
   return {
+    ...(item.workIdentity ? {work_identity:item.workIdentity} : {}),
     completed_at: item.completedAt,
     created_at: item.createdAt,
     external_source: item.externalSource,
@@ -241,6 +266,7 @@ function toVaultExportItem(item: RestorableBackupItem): VaultExportItem {
     status: item.status,
     title: item.title,
     total_progress: numberOrNull(item.totalProgress),
+    ...(item.volumeProgress !== undefined ? { volume_progress: numberOrNull(item.volumeProgress) } : {}),
     type: item.type,
   }
 }

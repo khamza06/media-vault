@@ -6,7 +6,7 @@ import { useLocale } from '../LocaleProvider'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Copy, ExternalLink, Globe2, Lock, Pencil, Plus, Share2, Trash2 } from 'lucide-react'
-import { FormEvent, useEffect, useMemo, useState } from 'react'
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   createListAction,
@@ -17,6 +17,7 @@ import {
 import { useToast } from '../ToastProvider'
 import ListCoverCollage from './ListCoverCollage'
 import { useListActionRequest } from './useListActionRequest'
+import { useModalFocus } from '../useModalFocus'
 
 type ListSummary = {
   coverUrls?: string[]
@@ -72,6 +73,18 @@ export default function CustomListsManager({
   const [isSavingSharing, setIsSavingSharing] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<ListSummary | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  const shareDialogRef = useRef<HTMLFormElement>(null)
+  const editDialogRef = useRef<HTMLFormElement>(null)
+  const deleteDialogRef = useRef<HTMLDivElement>(null)
+  useModalFocus(shareDialogRef, Boolean(sharing), () => {
+    if (!isSavingSharing) setSharing(null)
+  })
+  useModalFocus(editDialogRef, Boolean(editing), () => {
+    if (!isSavingEdit) setEditing(null)
+  })
+  useModalFocus(deleteDialogRef, Boolean(deleteTarget), () => {
+    if (!isDeleting) setDeleteTarget(null)
+  })
   const profileUsername = profile?.username ?? null
   const isProfilePublic = Boolean(profile?.isPublic)
   useEffect(() => { setLiveLists(lists) }, [lists])
@@ -405,6 +418,8 @@ export default function CustomListsManager({
       {sharing ? (
         <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/85 px-4 py-8 backdrop-blur-sm">
           <form
+            ref={shareDialogRef}
+            tabIndex={-1}
             onSubmit={handleSaveSharing}
             role="dialog" aria-modal="true" aria-label={ui(locale, "List sharing settings")}
             className="max-h-[calc(100dvh-4rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-2xl"
@@ -522,6 +537,8 @@ export default function CustomListsManager({
       {editing ? (
         <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/85 px-4 py-8 backdrop-blur-sm">
           <form
+            ref={editDialogRef}
+            tabIndex={-1}
             onSubmit={handleSaveEdit}
             role="dialog" aria-modal="true" aria-label={ui(locale, "Edit list")}
             className="max-h-[calc(100dvh-4rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-2xl"
@@ -579,7 +596,7 @@ export default function CustomListsManager({
 
       {deleteTarget ? (
         <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/85 px-4 py-8 backdrop-blur-sm">
-          <div role="dialog" aria-modal="true" aria-label={ui(locale, "Delete list")} className="max-h-[calc(100dvh-4rem)] w-full max-w-md overflow-y-auto rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
+          <div ref={deleteDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={ui(locale, "Delete list")} className="max-h-[calc(100dvh-4rem)] w-full max-w-md overflow-y-auto rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
             <h2 className="text-xl font-bold text-slate-100"> {ui(locale, "Delete this list?")} </h2>
             <p className="mt-3 text-sm leading-6 text-slate-400"> {ui(locale, "This removes the list named &quot;")} {deleteTarget.name} {ui(locale, "&quot;. Items will remain in your vault.")} </p>
             <div className="mt-5 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">

@@ -1,4 +1,6 @@
+import { providerRequest as fetch, assertProviderAccess } from './provider-policy'
 import 'server-only'
+import { searchTmdbCandidatesByType } from './catalog-search'
 
 import {
   buildQuickImportSearchTerms,
@@ -699,151 +701,17 @@ async function searchMangaDexCandidates(searchTerm: string, searchTerms: string[
     .filter((candidate): candidate is QuickImportCandidate => candidate !== null)
 }
 
-async function getTmdbGenreMap(apiKey: string, mediaType: 'movie' | 'tv') {
-  const response = await fetch(
-    `https://api.themoviedb.org/3/genre/${mediaType}/list?api_key=${apiKey}&language=en-US`,
-    {
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-      },
-    }
-  )
-
-  if (!response.ok) {
-    return new Map<number, string>()
-  }
-
-  const payload = (await response.json()) as {
-    genres?: Array<{ id: number; name: string }>
-  }
-
-  return new Map((payload.genres ?? []).map((genre) => [genre.id, genre.name]))
-}
-
-async function getTmdbDetails(
-  apiKey: string,
-  id: number,
-  mediaType: 'movie' | 'tv'
-) {
-  const response = await fetch(
-    `https://api.themoviedb.org/3/${mediaType}/${id}?api_key=${apiKey}&language=en-US`,
-    {
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-      },
-    }
-  )
-
-  if (!response.ok) {
-    return null
-  }
-
-  return (await response.json()) as {
-    genres?: Array<{ id: number; name: string }>
-    number_of_episodes?: number | null
-  }
-}
-
 async function searchTmdbCandidates(searchTerm: string, searchTerms: string[]) {
-  const apiKey = process.env.NEXT_PUBLIC_TMDB_API_KEY ?? process.env.TMDB_API_KEY
-
-  if (!apiKey) {
-    return [] as QuickImportCandidate[]
-  }
-
-  const response = await fetch(
-    `https://api.themoviedb.org/3/search/multi?api_key=${apiKey}&language=en-US&include_adult=false&page=1&query=${encodeURIComponent(searchTerm)}`,
-    {
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-      },
-    }
-  )
-
-  if (!response.ok) {
-    return [] as QuickImportCandidate[]
-  }
-
-  const payload = (await response.json()) as {
-    results?: Array<{
-      first_air_date?: string | null
-      genre_ids?: number[]
-      id: number
-      media_type?: 'movie' | 'tv' | 'person'
-      name?: string | null
-      poster_path?: string | null
-      release_date?: string | null
-      title?: string | null
-    }>
-  }
-
-  const results = (payload.results ?? []).filter(
-    (result) => result.media_type === 'movie' || result.media_type === 'tv'
-  ) as Array<{
-    first_air_date?: string | null
-    genre_ids?: number[]
-    id: number
-    media_type: 'movie' | 'tv'
-    name?: string | null
-    poster_path?: string | null
-    release_date?: string | null
-    title?: string | null
-  }>
-
-  if (results.length === 0) {
-    return [] as QuickImportCandidate[]
-  }
-
-  const [movieGenres, tvGenres] = await Promise.all([
-    getTmdbGenreMap(apiKey, 'movie'),
-    getTmdbGenreMap(apiKey, 'tv'),
+  const results = await Promise.allSettled([
+    searchTmdbCandidatesByType([searchTerm], 'movie'),
+    searchTmdbCandidatesByType([searchTerm], 'tv'),
   ])
-
-  return (
-    await Promise.all(
-      results.slice(0, 5).map(async (item) => {
-        const title = item.title ?? item.name ?? ''
-
-        if (!title) {
-          return null
-        }
-
-        const genreMap = item.media_type === 'movie' ? movieGenres : tvGenres
-        const details = item.media_type === 'tv' ? await getTmdbDetails(apiKey, item.id, 'tv') : null
-        const detailGenres =
-          details?.genres?.map((genre) => genre.name).filter(Boolean).join(', ') ?? ''
-        const searchGenres = sanitizeImportedGenres(
-          detailGenres ||
-            (item.genre_ids ?? [])
-              .map((id) => genreMap.get(id) ?? '')
-              .filter(Boolean)
-              .join(', ')
-        )
-        const releaseYear = (item.release_date ?? item.first_air_date ?? '').slice(0, 4)
-
-        return buildCandidate(
-          {
-            id: `tmdb:${item.media_type}:${item.id}`,
-            genres: searchGenres,
-            imageUrl: item.poster_path ? `https://image.tmdb.org/t/p/w780${item.poster_path}` : '',
-            provider: 'TMDB',
-            status: 'Planning',
-            subtitle: releaseYear || 'TMDB',
-            title,
-            totalProgress:
-              item.media_type === 'tv' && details?.number_of_episodes
-                ? String(details.number_of_episodes)
-                : '',
-            type: item.media_type === 'tv' ? 'TV Series' : 'Movie',
-          },
-          searchTerms
-        )
+  return results.flatMap(result => result.status === 'fulfilled'
+    ? result.value.slice(0, 5).flatMap(candidate => {
+        const match = buildCandidate({ ...candidate, provider: 'TMDB' }, searchTerms)
+        return match ? [match] : []
       })
-    )
-  ).filter((candidate): candidate is QuickImportCandidate => candidate !== null)
+    : [])
 }
 
 async function findSearchCandidates(
@@ -1573,6 +1441,8 @@ async function fetchImdbMetadata(importItem: ImdbImport) {
 }
 
 export async function resolveQuickImport(value: string): Promise<QuickImportPayload> {
+  // Retired resolver: no alternate scraping or provider path may revive it.
+  assertProviderAccess('unknown', 'page-identification')
   const parsed = parseQuickImportUrl(value)
 
   try {

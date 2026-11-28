@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+vi.mock('server-only', () => ({}))
 
 const mocks = vi.hoisted(() => ({ getCurrentUser: vi.fn(), requireCurrentUser: vi.fn(), createItem: vi.fn(), revalidatePath: vi.fn(), eq: vi.fn(), in: vi.fn(), maybeSingle: vi.fn() }))
 vi.mock('../lib/auth/dal', () => mocks)

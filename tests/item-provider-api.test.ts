@@ -1,4 +1,5 @@
-vi.mock('../lib/i18n-server', () => ({ getRequestMetadataLanguage: async () => 'en' }))
+vi.mock('server-only', () => ({}))
+vi.mock('../lib/metadata-language-server', () => ({ getRequestMetadataLanguage: async () => 'en' }))
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ getCurrentUser: vi.fn(), from: vi.fn(), select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn(), getAniListProviderDetails: vi.fn(), getTmdbProviderDetails: vi.fn() }))
 vi.mock('../lib/auth/dal', () => mocks)
@@ -24,11 +25,12 @@ describe('owned item provider endpoint', () => {
   })
   it('scopes to the current owner and never selects private notes/email', async () => {
     const response = await GET(request, { params: Promise.resolve({ id }) })
-    expect(response.status).toBe(200)
+    expect(response.status).toBe(403)
     expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(mocks.eq).toHaveBeenCalledWith('user_id', 'owner')
     expect(mocks.select).toHaveBeenCalledWith('id, type, external_source, external_id')
-    expect(mocks.getAniListProviderDetails).toHaveBeenCalledWith(20, 'Anime', false)
+    expect(mocks.getAniListProviderDetails).not.toHaveBeenCalled()
+    expect(await response.json()).toMatchObject({ code: 'provider-policy-disabled' })
   })
   it('does not call the provider for another owner or invalid IDs', async () => {
     mocks.maybeSingle.mockResolvedValue({ data: null, error: null })
@@ -40,7 +42,7 @@ describe('owned item provider endpoint', () => {
     mocks.maybeSingle.mockResolvedValueOnce({ data: { type: 'Anime' }, error: null })
     expect((await GET(request, { params: Promise.resolve({ id }) })).status).toBe(422)
     mocks.getAniListProviderDetails.mockResolvedValueOnce(null)
-    expect((await GET(request, { params: Promise.resolve({ id }) })).status).toBe(502)
+    expect((await GET(request, { params: Promise.resolve({ id }) })).status).toBe(403)
   })
   it('does not return raw database or thrown errors', async () => {
     mocks.maybeSingle.mockRejectedValueOnce(new Error('private database detail'))

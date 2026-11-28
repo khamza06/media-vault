@@ -40,7 +40,7 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
 
   const profileResult = await getProfileByUsername(username)
 
-  if (profileResult.error || !profileResult.data) {
+  if (profileResult.error || !profileResult.data || !profileResult.data.isPublic) {
     return {
       title: 'Profile Not Found',
       description: 'This Media Vault public profile is not available.',
@@ -49,12 +49,6 @@ export async function generateMetadata(props: PageProps): Promise<Metadata> {
 
   const profile = profileResult.data
 
-  if (!profile.isPublic) {
-    return {
-      title: 'Private Vault',
-      description: 'This Media Vault profile is private.',
-    }
-  }
 
   const displayName = profile.displayName || profile.username
   const description = ui(locale, "Browse {value0}'s public Media Vault in read-only mode.", { value0: displayName })
@@ -99,7 +93,7 @@ export default async function PublicUserProfilePage(props: PageProps) {
 
   const profileResult = await getProfileByUsername(username)
 
-  if (profileResult.error || !profileResult.data) {
+  if (profileResult.error || !profileResult.data || !profileResult.data.isPublic) {
     return (
       <PublicStateCard
         icon={<UserRound className="h-5 w-5" />}
@@ -111,15 +105,6 @@ export default async function PublicUserProfilePage(props: PageProps) {
 
   const profile = profileResult.data
 
-  if (!profile.isPublic) {
-    return (
-      <PublicStateCard
-        icon={<Lock className="h-5 w-5" />}
-        message={ui(locale, "This vault is private. Ask the owner to enable public sharing.")}
-        title={ui(locale, "Private vault")}
-      />
-    )
-  }
 
   const [itemsResult, publicListsResult, currentUser] = await Promise.all([
     getPublicItemsByUserId(profile.id),

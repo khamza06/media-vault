@@ -1,5 +1,6 @@
 'use client'
 
+import { providerOperationAvailable } from '../lib/provider-capabilities'
 import { ui } from '../lib/ui-i18n'
 import { useLocale } from './LocaleProvider'
 
@@ -47,6 +48,7 @@ export default function MetadataRefreshButton() {
   const [requestError, setRequestError] = useState('')
 
   function handleRefresh() {
+    if (!providerOperationAvailable('refresh')) return
     setResult(null)
     setRequestError('')
 
@@ -71,6 +73,7 @@ export default function MetadataRefreshButton() {
 
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
+      {!providerOperationAvailable('refresh') ? <p role="status">{locale === 'ru' ? 'Обновление метаданных недоступно по политике провайдера. Личные данные сохранены.' : 'Provider metadata refresh is unavailable by policy. Your saved records and personal tracking are preserved.'}</p> : null}
       <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <p className="text-sm font-semibold text-white"> {ui(locale, "Refresh provider metadata")} </p>
@@ -79,7 +82,7 @@ export default function MetadataRefreshButton() {
         <button
           type="button"
           onClick={handleRefresh}
-          disabled={isPending}
+          disabled={isPending || !providerOperationAvailable('refresh')}
           className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-blue-400/30 bg-blue-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-70"
         >
           <RefreshCw className={`h-4 w-4 ${isPending ? 'animate-spin' : ''}`} />

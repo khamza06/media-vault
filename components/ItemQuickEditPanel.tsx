@@ -17,18 +17,23 @@ import {
   getAllowedStatuses,
   getCurrentProgressLabel,
   getTotalProgressLabel,
+  isVolumeProgress,
+  usesChapterProgress,
   usesPageProgress,
   type MediaItem,
 } from '../lib/media'
 import { useToast } from './ToastProvider'
 import AppSelect from './ui/AppSelect'
 import ActionFeedback from './ui/ActionFeedback'
+import MediaProgressBar from './ui/MediaProgressBar'
 
 type ItemQuickEditPanelProps = {
+  animeFormat?: 'film' | 'series' | 'season'
   item: MediaItem
 }
 
-type SavingField = 'notes' | 'progress' | 'rating' | 'status'
+type SavingField = 'notes' | 'progress' | 'rating' | 'status' | 'volumeProgress'
+const MAX_VOLUME_PROGRESS = 2147483647
 
 const metricCardClassName =
   'flex min-h-32 min-w-0 flex-col justify-between rounded-xl border border-slate-800 bg-slate-950 p-3 sm:p-4'
@@ -49,7 +54,7 @@ const ratingOptions = [
   }),
 ]
 
-export default function ItemQuickEditPanel({ item }: ItemQuickEditPanelProps) {
+export default function ItemQuickEditPanel({ item, animeFormat }: ItemQuickEditPanelProps) {
   const { locale } = useLocale()
 
   const router = useRouter()
@@ -58,6 +63,8 @@ export default function ItemQuickEditPanel({ item }: ItemQuickEditPanelProps) {
   const [rating, setRating] = useState<number | null>(item.rating)
   const [progress, setProgress] = useState(item.progress)
   const [progressDraft, setProgressDraft] = useState(String(item.progress))
+  const [volumeProgress, setVolumeProgress] = useState(item.volumeProgress ?? null)
+  const [volumeDraft, setVolumeDraft] = useState(item.volumeProgress == null ? '' : String(item.volumeProgress))
   const [notes, setNotes] = useState(item.notes ?? '')
   const [savedNotes, setSavedNotes] = useState(item.notes ?? '')
   const [showPreview, setShowPreview] = useState(Boolean(item.notes))
@@ -66,6 +73,32 @@ export default function ItemQuickEditPanel({ item }: ItemQuickEditPanelProps) {
   const [savedMessage, setSavedMessage] = useState<string | null>(null)
   const [feedbackField, setFeedbackField] = useState<SavingField | null>(null)
   const savingRef = useRef(false)
+
+  async function commitVolumeProgress(next: number | null) {
+    if (savingRef.current) return
+    const oldValue = volumeProgress
+    const oldDraft = volumeDraft
+    setVolumeProgress(next)
+    setVolumeDraft(next == null ? '' : String(next))
+    const saved = await saveQuickChange('volumeProgress', { volumeProgress: next }, locale === 'ru' ? (next == null ? 'Прогресс томов очищен.' : 'Прогресс томов обновлён.') : (next == null ? 'Volume progress cleared.' : 'Volume progress updated.'))
+    if (!saved) { setVolumeProgress(oldValue); setVolumeDraft(oldDraft) }
+  }
+
+  async function saveVolumeProgress() {
+    const raw = volumeDraft.trim()
+    const next = raw === '' ? null : Number(raw)
+    if (next !== null && !isVolumeProgress(next)) {
+      const message = locale === 'ru' ? 'Количество томов должно быть целым числом от 0.' : 'Volumes read must be a whole number of 0 or more.'
+      setFeedbackField('volumeProgress'); setInlineError(message); showToast(message, 'error'); return
+    }
+    await commitVolumeProgress(next)
+  }
+
+  async function markWatched() {
+    if (savingRef.current || item.type !== 'Anime' || animeFormat !== 'film') return
+    const saved = await saveQuickChange('progress', { status: 'Completed', progress: 1 }, locale === 'ru' ? 'Отмечено как просмотренное.' : 'Marked watched.')
+    if (saved) { setProgress(1); setProgressDraft('1'); setStatus('Completed') }
+  }
 
   const allowedStatuses = getAllowedStatuses(item.type)
   const totalProgress = item.totalProgress
@@ -262,6 +295,24 @@ export default function ItemQuickEditPanel({ item }: ItemQuickEditPanelProps) {
             ) : null}
           </div>
 
+          <MediaProgressBar item={{ progress, title: item.title, totalProgress, type: item.type, volumeProgress }} className="mt-3" />
+
+          {item.type === 'Anime' && animeFormat === 'film' ? (
+            <button type="button" onClick={() => void markWatched()} disabled={savingField !== null || (status === 'Completed' && progress === 1)} className="mt-3 min-h-11 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-2 text-sm font-semibold text-emerald-100 disabled:opacity-50">{locale === 'ru' ? 'Отметить просмотренным' : 'Mark watched'}</button>
+          ) : null}
+
+          {usesChapterProgress(item.type) ? (
+            <div className="mt-4 space-y-3 rounded-xl border border-slate-800 bg-slate-950 p-3">
+              <label htmlFor="volume-progress-input" className="block text-sm font-medium text-slate-200">{locale === 'ru' ? 'Прочитано томов' : 'Volumes read'}</label>
+              <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] gap-2">
+                <button type="button" aria-label={locale === 'ru' ? 'Уменьшить число томов' : 'Decrease volumes read'} onClick={() => void commitVolumeProgress(Math.max(0, (volumeProgress ?? 0) - 1))} disabled={savingField !== null || (volumeProgress ?? 0) <= 0} className="min-h-11 rounded-xl border border-slate-700 disabled:opacity-50">−1</button>
+                <input id="volume-progress-input" aria-label={locale === 'ru' ? 'Прочитано томов' : 'Volumes read'} type="number" min="0" step="1" value={volumeDraft} onChange={event => { setVolumeDraft(event.target.value); setSavedMessage(null) }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void saveVolumeProgress() } }} disabled={savingField !== null} className={progressInputClassName}/>
+                <button type="button" aria-label={locale === 'ru' ? 'Увеличить число томов' : 'Increase volumes read'} onClick={() => void commitVolumeProgress(Math.min(MAX_VOLUME_PROGRESS, (volumeProgress ?? 0) + 1))} disabled={savingField !== null || (volumeProgress ?? 0) >= MAX_VOLUME_PROGRESS} className="min-h-11 rounded-xl border border-blue-400/40 disabled:opacity-50">+1</button>
+              </div>
+              <button type="button" onClick={() => void saveVolumeProgress()} disabled={savingField !== null || volumeDraft === (volumeProgress == null ? '' : String(volumeProgress))} className="min-h-11 rounded-xl border border-slate-700 px-4 text-sm font-semibold disabled:opacity-60">{locale === 'ru' ? 'Сохранить тома' : 'Save volumes'}</button>
+            </div>
+          ) : null}
+
           <div className="mt-4 grid min-w-0 grid-cols-[4rem_minmax(0,1fr)_4rem] items-center gap-3">
             <button
               type="button"
@@ -283,6 +334,7 @@ export default function ItemQuickEditPanel({ item }: ItemQuickEditPanelProps) {
                   setProgressDraft(event.target.value)
                   setSavedMessage(null)
                 }}
+                onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void handleProgressDraftSave() } }}
                 disabled={savingField !== null}
                 className={progressInputClassName}
               />

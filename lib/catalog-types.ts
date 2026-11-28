@@ -1,15 +1,28 @@
-export type CatalogProvider = 'AniList' | 'Jikan' | 'Kitsu' | 'OpenLibrary' | 'Shikimori' | 'TMDB'
+export type CatalogProvider = 'AniList' | 'Jikan' | 'Kitsu' | 'OpenLibrary' | 'Shikimori' | 'TMDB' | 'Local' | 'Wikidata'
 
-export type CatalogSearchSource = 'primary' | 'jikan' | 'kitsu' | 'shikimori'
+export type CatalogSearchSource = 'primary' | 'tmdb' | 'jikan' | 'kitsu' | 'shikimori' | 'local' | 'local-only' | 'wikidata'
 
 export type CatalogSearchPage = {
+  discovery?: { mode: 'local-only' | 'local-fallback' | 'wikidata-only'; language: string; limited: boolean }
   data: CatalogSearchCandidate[]
   hasMore: boolean
   page: number
   provider: CatalogProvider
 }
 
+export type AnimeFormat = 'film' | 'series' | 'season'
+
 export type CatalogSearchCandidate = {
+  book?: import('./book-catalog-types').BookCatalogData
+  bookEdition?: import('./book-catalog-types').BookEdition
+  tmdb?: import('./tmdb').TmdbCatalogDetails
+  artworkSource?: 'TMDB'
+  /** Canonical movie/TV reference from a verified Local Catalog association. */
+  verifiedTmdbId?: string
+  /** Opposite independent identity from an active catalog_external_ids row. */
+  verifiedWorkAlias?: string
+  animeFormat?: AnimeFormat
+  wikidataFacts?: import('./wikidata-facts').WikidataFacts
   /** Localized display only; canonical genres remain in `genres` for existing save/import rules. */
   displayGenres?: string[]
   alternativeTitles?: string[]

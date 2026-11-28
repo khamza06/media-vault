@@ -1,0 +1,126 @@
+{
+  "idStrategy": "UUIDv5 namespace 7f39ec54-fb47-5b0f-a852-3cda93bc4a67; IDs are uuid5(namespace, stable slug).",
+  "works": [
+    {
+      "id": "68b1a5e1-9800-52d3-9c52-ca993abfe825",
+      "qid": "Q155653",
+      "type": "Anime",
+      "workKind": "work",
+      "animeFormat": "film",
+      "title": "Spirited Away",
+      "aliases": [
+        {
+          "language": "ja",
+          "title": "千と千尋の神隠し",
+          "source": "https://www.ghibli.jp/works/chihiro/"
+        },
+        {
+          "language": "ja-Latn",
+          "title": "Sen to Chihiro no Kamikakushi",
+          "source": "https://www.wikidata.org/wiki/Q155653"
+        },
+        {
+          "language": "ru",
+          "title": "Унесённые призраками",
+          "source": "https://www.wikidata.org/wiki/Q155653"
+        }
+      ],
+      "source": "https://www.wikidata.org/wiki/Q155653",
+      "year": 2001,
+      "yearSource": "https://www.ghibli.jp/works/chihiro/"
+    },
+    {
+      "id": "a758149f-a055-5e4e-9380-e9a7558f4514",
+      "qid": "Q22126305",
+      "type": "Anime",
+      "workKind": "work",
+      "animeFormat": "series",
+      "title": "Attack on Titan",
+      "aliases": [
+        {
+          "language": "ja",
+          "title": "進撃の巨人",
+          "source": "https://www.wikidata.org/wiki/Q22126305"
+        },
+        {
+          "language": "ja-Latn",
+          "title": "Shingeki no Kyojin",
+          "source": "https://www.wikidata.org/wiki/Q22126305"
+        }
+      ],
+      "source": "https://www.wikidata.org/wiki/Q22126305"
+    },
+    {
+      "id": "d94b2b5e-1ae4-5d77-8383-8f5bd4c4a43a",
+      "qid": "Q47388300",
+      "type": "Anime",
+      "workKind": "season",
+      "animeFormat": "season",
+      "title": "Attack on Titan, season 2",
+      "aliases": [
+        {
+          "language": "ja-Latn",
+          "title": "Shingeki no Kyojin, season 2",
+          "source": "https://www.wikidata.org/wiki/Q47388300"
+        }
+      ],
+      "source": "https://www.wikidata.org/wiki/Q47388300"
+    },
+    {
+      "id": "e6d4c0d8-3198-5f1c-ab40-e20a02c91cd2",
+      "qid": "Q28667972",
+      "type": "Manga",
+      "workKind": "work",
+      "title": "One Piece",
+      "aliases": [
+        {
+          "language": "ja",
+          "title": "ONE PIECE",
+          "source": "https://www.wikidata.org/wiki/Q28667972"
+        },
+        {
+          "language": "ja",
+          "title": "ワンピース",
+          "source": "https://www.wikidata.org/wiki/Q28667972"
+        }
+      ],
+      "source": "https://www.wikidata.org/wiki/Q28667972"
+    },
+    {
+      "id": "c1fab5e8-2edb-5a0b-8f16-7cbc3a4f7d90",
+      "qid": "Q106588507",
+      "type": "Manhwa",
+      "workKind": "work",
+      "title": "Solo Leveling",
+      "aliases": [
+        {
+          "language": "ko",
+          "title": "혼자만 레벨업",
+          "source": "https://www.wikidata.org/wiki/Q106588507"
+        },
+        {
+          "language": "en",
+          "title": "Only I Level Up",
+          "source": "https://www.wikidata.org/wiki/Q106588507"
+        }
+      ],
+      "source": "https://www.wikidata.org/wiki/Q106588507"
+    },
+    {
+      "slug": "song-of-the-long-march-manhua",
+      "id": "493d2dbf-4995-5ed5-b122-5f5429528149",
+      "qid": "Q10564441",
+      "type": "Manhua",
+      "workKind": "work",
+      "title": "Song of the Long March",
+      "aliases": [
+        {
+          "language": "zh",
+          "title": "長歌行",
+          "source": "https://www.wikidata.org/wiki/Q10564441"
+        }
+      ],
+      "source": "https://www.wikidata.org/wiki/Q10564441"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { providerRequest as fetch, assertProviderAccess, providerAccessAllowed } from './provider-policy'
 import 'server-only'
 
 import { normalizeGenreList } from './genres'
@@ -355,6 +356,7 @@ function chooseBestMatch(media: AniListMedia[], variants: string[]) {
 }
 
 async function searchAniListMedia(search: string, type: AniListMediaType) {
+  assertProviderAccess('anilist', 'search')
   try {
     const response = await fetch('https://graphql.anilist.co', {
       method: 'POST',
@@ -382,6 +384,7 @@ async function searchAniListMedia(search: string, type: AniListMediaType) {
 }
 
 async function searchAniListMediaById(id: number, type: AniListMediaType, isMalId: boolean, includeRelations = false) {
+  assertProviderAccess('anilist', 'details')
   try {
     const response = await fetch('https://graphql.anilist.co', {
       method: 'POST',
@@ -502,6 +505,7 @@ async function fetchJikanMetadataByMalId(
   idMal: number,
   type: 'Anime' | 'Manga'
 ): Promise<AnimeMangaImportMetadata | null> {
+  assertProviderAccess('jikan', 'enrichment')
   const endpointType = type === 'Anime' ? 'anime' : 'manga'
 
   try {
@@ -547,6 +551,7 @@ export async function findAniListImportMetadata(
   type: 'Anime' | 'Manga',
   options: AnimeMangaImportLookupOptions = {}
 ): Promise<AnimeMangaImportMetadata | null> {
+  assertProviderAccess('anilist', 'enrichment')
   const anilistType: AniListMediaType = type === 'Anime' ? 'ANIME' : 'MANGA'
   const anilistId = parseProviderMediaId(options.anilistId, 'anilist', type === 'Anime' ? 'anime' : 'manga')
   const malId = parseMalId(options.malId)
@@ -570,7 +575,7 @@ export async function findAniListImportMetadata(
       }
     }
 
-    const jikanMetadata = await fetchJikanMetadataByMalId(malId, type)
+    const jikanMetadata = providerAccessAllowed('jikan', 'enrichment') ? await fetchJikanMetadataByMalId(malId, type) : null
 
     if (jikanMetadata && (jikanMetadata.imageUrl || options.strictTitleMatch)) {
       return jikanMetadata
@@ -622,6 +627,7 @@ export async function findAniListImportMetadata(
 export async function getAniListProviderDetails(id: number, type: 'Anime' | 'Manga', isMalId: boolean): Promise<ProviderDetails | null> {
   if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) return null
   const providerType = type === 'Anime' ? 'ANIME' : 'MANGA'
+  assertProviderAccess('anilist', 'details')
   const media = await searchAniListMediaById(id, providerType, isMalId, true)
   if (!media || !Number.isSafeInteger(media.id) || media.id < 1 || media.isAdult || (media.type && media.type !== providerType)
     || (isMalId ? media.idMal !== id : media.id !== id)) return null

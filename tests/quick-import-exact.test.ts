@@ -1,33 +1,40 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
-const mocks = vi.hoisted(() => ({ searchAniListCandidates: vi.fn(), getTmdbCandidateById: vi.fn() }))
-vi.mock('../lib/catalog-search', () => mocks)
 import { exactProviderReference, resolveExactProviderUrl } from '../lib/quick-import-exact'
-beforeEach(() => vi.resetAllMocks())
-afterEach(() => vi.unstubAllGlobals())
+beforeEach(() => vi.stubEnv('TMDB_READ_ACCESS_TOKEN', 'fixture-read-only'))
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 describe('exact catalog resources', () => {
   it.each(['https://evilmyanimelist.net/anime/20', 'https://myanimelist.net.attacker.org/anime/20', 'https://evilthemoviedb.org/movie/1'])('does not trust lookalike host %s', url => expect(exactProviderReference(new URL(url))).toBeNull())
-  it('never uses the URL slug as identity', async () => {
-    mocks.searchAniListCandidates.mockResolvedValue([])
-    expect(await resolveExactProviderUrl(new URL('https://anilist.co/anime/20/Incorrect'), AbortSignal.timeout(1000))).toEqual([])
-    expect(mocks.searchAniListCandidates).toHaveBeenCalledWith([''], 'ANIME', expect.objectContaining({ anilistId: 20 }))
-  })
-  it('preserves MAL identity after verified cross-catalog lookup', async () => {
-    mocks.searchAniListCandidates.mockResolvedValue([{ id: 'anilist:999', provider: 'AniList', title: 'A work' }])
-    const data = await resolveExactProviderUrl(new URL('https://myanimelist.net/anime/20/Incorrect'), AbortSignal.timeout(1000))
-    expect(mocks.searchAniListCandidates).toHaveBeenCalledWith([''], 'ANIME', expect.objectContaining({ malId: 20 }))
-    expect(data?.[0]).toMatchObject({ id: 'jikan:anime:20', subtitle: 'MAL ID verified by AniList' })
-  })
-  it('follows bounded Open Library work merges to a canonical stable ID', async () => {
-    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ key: '/works/OL1W', type: { key: '/type/redirect' }, location: '/works/OL2W' })).mockResolvedValueOnce(Response.json({ key: '/works/OL2W', title: 'Canonical book' }))
+  it.each([
+    'https://anilist.co/anime/20/Incorrect',
+    'https://myanimelist.net/anime/20/Incorrect',
+    'https://shikimori.one/animes/20',
+  ])('denies exact catalog resource %s before transport or fallback', async url => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
     vi.stubGlobal('fetch', fetch)
-    expect((await resolveExactProviderUrl(new URL('https://openlibrary.org/works/OL1W'), AbortSignal.timeout(1000)))?.[0].id).toBe('openlibrary:/works/OL2W')
-    expect(fetch.mock.calls[1][0]).toBe('https://openlibrary.org/works/OL2W.json')
+    await expect(resolveExactProviderUrl(new URL(url), AbortSignal.timeout(1000))).rejects.toMatchObject({ code: 'provider-policy-disabled' })
+    expect(fetch).not.toHaveBeenCalled()
   })
-  it('never follows an arbitrary URL returned in a provider merge', async () => {
-    const fetch = vi.fn(async () => Response.json({ key: '/works/OL1W', type: { key: '/type/redirect' }, location: 'http://127.0.0.1/private' }))
+  it('resolves exact Movie and IMDb references exclusively through the TMDB API', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async input => {
+      const url = new URL(String(input))
+      if (url.pathname === '/3/find/tt0111161') return Response.json({ movie_results: [{ id: 78 }], tv_results: [] })
+      if (url.pathname === '/3/movie/78') return Response.json({ id: 78, title: 'Fixture movie' })
+      return Response.json({})
+    })
     vi.stubGlobal('fetch', fetch)
-    expect(await resolveExactProviderUrl(new URL('https://openlibrary.org/works/OL1W'), AbortSignal.timeout(1000))).toEqual([])
-    expect(fetch).toHaveBeenCalledTimes(1)
+    for (const url of ['https://www.themoviedb.org/movie/78-some-slug', 'https://www.imdb.com/title/tt0111161/']) {
+      expect(await resolveExactProviderUrl(new URL(url), AbortSignal.timeout(1000)))
+        .toMatchObject([{ id: 'tmdb:movie:78', title: 'Fixture movie' }])
+    }
+    expect(fetch.mock.calls.every(([request]) => new URL(String(request)).origin === 'https://api.themoviedb.org')).toBe(true)
+  })
+  it('recognizes an exact Open Library resource but denies lookup before transport', async () => {
+    const url = new URL('https://openlibrary.org/works/OL1W')
+    expect(exactProviderReference(url)).toEqual({ provider: 'openlibrary', kind: 'book', id: 'OL1W' })
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    vi.stubGlobal('fetch', fetch)
+    await expect(resolveExactProviderUrl(url, AbortSignal.timeout(1000))).rejects.toMatchObject({ code: 'provider-policy-disabled', provider: 'openlibrary' })
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

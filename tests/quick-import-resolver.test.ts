@@ -1,78 +1,92 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('server-only', () => ({}))
-const mocks = vi.hoisted(() => ({ searchAniListCandidates: vi.fn(), searchJikanCandidates: vi.fn(), searchKitsuCandidates: vi.fn(), searchOpenLibraryCandidates: vi.fn(), searchShikimoriCandidates: vi.fn(), searchTmdbCandidatesByType: vi.fn(), fetchPublicPage: vi.fn(), resolveExactProviderUrl: vi.fn() }))
+const mocks = vi.hoisted(() => ({ searchAniListCandidates: vi.fn(), searchJikanCandidates: vi.fn(), searchKitsuCandidates: vi.fn(), searchOpenLibraryCandidates: vi.fn(), searchShikimoriCandidates: vi.fn(), searchTmdbCandidatesByType: vi.fn(), fetchPublicPage: vi.fn(), resolveExactProviderUrl: vi.fn(), searchLocalCatalog: vi.fn(), searchWikidataCatalog: vi.fn() }))
 vi.mock('../lib/catalog-search', () => mocks)
+vi.mock('../lib/local-catalog', () => ({ searchLocalCatalog: mocks.searchLocalCatalog, LocalCatalogUnavailableError: class LocalCatalogUnavailableError extends Error { code = 'local-catalog-unavailable' } }))
+vi.mock('../lib/wikidata-search', () => ({ searchWikidataCatalog: mocks.searchWikidataCatalog, WikidataDiscoveryError: class WikidataDiscoveryError extends Error { constructor(readonly code: string) { super('Wikidata discovery is temporarily unavailable. Manual entry remains available.') } } }))
 vi.mock('../lib/safe-page-fetch', async importOriginal => ({ ...await importOriginal<typeof import('../lib/safe-page-fetch')>(), fetchPublicPage: mocks.fetchPublicPage }))
 vi.mock('../lib/quick-import-exact', async importOriginal => ({ ...await importOriginal<typeof import('../lib/quick-import-exact')>(), resolveExactProviderUrl: mocks.resolveExactProviderUrl }))
 import { resolveQuickImport } from '../lib/quick-import-resolver'
-import { PageFetchError } from '../lib/safe-page-fetch'
 import type { CatalogSearchCandidate } from '../lib/catalog-types'
 const candidate: CatalogSearchCandidate = { id: 'anilist:20', title: 'Naruto', alternativeTitles: ['ナルト', 'Наруто'], type: 'Anime', status: 'Planning', imageUrl: '', genres: '', description: 'Provider synopsis must never become private notes', provider: 'AniList', score: 1, year: '2002', subtitle: 'TV', totalProgress: '220' }
 beforeEach(() => {
   vi.resetAllMocks()
   for (const key of ['searchAniListCandidates', 'searchJikanCandidates', 'searchKitsuCandidates', 'searchOpenLibraryCandidates', 'searchShikimoriCandidates', 'searchTmdbCandidatesByType'] as const) mocks[key].mockResolvedValue([])
+  mocks.searchLocalCatalog.mockResolvedValue({ data: [], page: 1, hasMore: false, provider: 'Local' })
+  mocks.searchWikidataCatalog.mockResolvedValue({ data: [], page: 1, hasMore: false, provider: 'Wikidata' })
 })
 afterEach(() => vi.unstubAllGlobals())
-describe('smart Quick Import orchestration', () => {
-  it.each(['Naruto', 'Наруто', 'ナルト', '나 혼자만 레벨업', '斗罗大陆', '鬥羅大陸', 'Re:Zero'])('searches title %s without fetching an arbitrary page or changing notes', async title => {
-    mocks.searchAniListCandidates.mockResolvedValue([{ ...candidate, alternativeTitles: [title] }])
+describe('smart Quick Import policy routing', () => {
+  it.each([['Название','anime','ru'],['タイトル','anime','ja'],['進撃','anime','ja'],['가상 제목','manhwa','ko'],['虚构标题','manhua','zh'],['Fixture','anime','en']] as const)('uses catalog type and script as search-language hints for %s',async(title,type,language)=>{
+    await resolveQuickImport(title,'en',type)
+    expect(mocks.searchWikidataCatalog).toHaveBeenCalledWith(title,type,language,8)
+    expect(mocks.searchAniListCandidates).not.toHaveBeenCalled()
+  })
+  it.each(['Fixture', 'Re:Zero'])('does not schedule denied anime providers for %s', async title => {
     const result = await resolveQuickImport(title, 'en', 'anime')
-    expect(mocks.fetchPublicPage).not.toHaveBeenCalled()
-    expect(mocks.searchAniListCandidates).toHaveBeenCalledWith([title], 'ANIME', expect.objectContaining({ includeDetails: false }))
+    expect(result).toMatchObject({ candidates: [], requiresSelection: true, warnings: ['provider-policy-disabled'] })
     expect(result.form.notes).toBe('')
-    expect(result.requiresSelection).toBe(true)
-    expect(result.candidates[0].id).toBe('anilist:20')
+    for (const operation of [mocks.searchAniListCandidates, mocks.searchJikanCandidates, mocks.searchKitsuCandidates, mocks.searchOpenLibraryCandidates, mocks.searchShikimoriCandidates, mocks.searchTmdbCandidatesByType, mocks.fetchPublicPage, mocks.resolveExactProviderUrl]) expect(operation).not.toHaveBeenCalled()
+    expect(mocks.searchLocalCatalog).toHaveBeenCalledWith(title, 'anime', 1, 8)
+    expect(mocks.searchWikidataCatalog).toHaveBeenCalledWith(title, 'anime', 'en', 8)
   })
-  it('extracts foreign titles/year/type from an unfamiliar page, not just its slug', async () => {
-    mocks.fetchPublicPage.mockResolvedValue({ html: '<meta property="og:title" content="ナルト"><script type="application/ld+json">{"@type":"Anime","name":"ナルト","datePublished":"2002"}</script>', url: 'https://unknown.example.org/12345' })
-    mocks.searchAniListCandidates.mockResolvedValue([candidate])
-    const result = await resolveQuickImport('https://unknown.example.org/12345', 'en')
-    expect(result.candidates[0].identification?.confidence).toBe('high')
-    expect(result.metadata).toMatchObject({ type: 'Anime', year: '2002' })
-    expect(result.form.title).toBe('ナルト') // Draft metadata is separate from the selected canonical work.
+  it.each(['https://anilist.co/anime/20/wrong-slug', 'https://myanimelist.net/anime/20/Fixture', 'https://shikimori.one/animes/20', 'https://unknown.example.org/manga/fixture'])('denies URL %s before adapter or page fetching', async url => {
+    expect(await resolveQuickImport(url, 'en')).toMatchObject({ candidates: [], warnings: ['provider-policy-disabled'] })
+    for (const operation of Object.values(mocks)) expect(operation).not.toHaveBeenCalled()
   })
-  it('uses exact provider IDs without scraping the provider page or searching by a misleading slug', async () => {
-    mocks.resolveExactProviderUrl.mockResolvedValue([candidate])
-    const result = await resolveQuickImport('https://anilist.co/anime/20/wrong-slug', 'en')
-    expect(result.candidates[0].identification?.confidence).toBe('exact')
+  it('uses only an exact lookup for canonical TMDB links and never guesses a title', async () => {
+    const match = { ...candidate, id: 'tmdb:movie:1', title: 'Fixture', type: 'Movie', provider: 'TMDB' as const }
+    mocks.resolveExactProviderUrl.mockResolvedValueOnce([match]).mockResolvedValueOnce([])
+    expect((await resolveQuickImport('https://www.themoviedb.org/movie/1', 'en')).candidates[0])
+      .toMatchObject({ id: match.id, provider: 'TMDB' })
+    expect(await resolveQuickImport('https://www.themoviedb.org/movie/2', 'en'))
+      .toMatchObject({ candidates: [], warnings: ['exact-unavailable'] })
+    expect(mocks.searchTmdbCandidatesByType).not.toHaveBeenCalled()
     expect(mocks.fetchPublicPage).not.toHaveBeenCalled()
-    expect(mocks.searchAniListCandidates).not.toHaveBeenCalled()
   })
-  it('never substitutes a failed exact-ID lookup with an unrelated title', async () => {
-    mocks.resolveExactProviderUrl.mockRejectedValue(new Error('Provider offline'))
-    expect(await resolveQuickImport('https://myanimelist.net/anime/20/Wrong_title', 'en')).toMatchObject({ candidates: [], warnings: ['exact-unavailable'] })
-    expect(mocks.searchAniListCandidates).not.toHaveBeenCalled()
+  it('retains unsafe URL rejection before transport', async () => {
+    await expect(resolveQuickImport('http://127.0.0.1/private', 'en')).rejects.toThrow('unsafe-url')
+    for (const operation of Object.values(mocks)) expect(operation).not.toHaveBeenCalled()
   })
-  it.each(['robots-denied', 'metadata-unavailable'] as const)('provides a title/manual fallback for %s', async code => {
-    mocks.fetchPublicPage.mockRejectedValue(new PageFetchError(code))
-    const result = await resolveQuickImport('https://unknown.example.org/manga/some-title', 'ru')
-    expect(result.warnings).toContain(code)
-    expect(result.requiresSelection).toBe(true)
-    expect(result.form.notes).toBe('')
-  })
-  it('blocks unsafe DNS/URL results instead of treating them as searchable page metadata', async () => {
-    mocks.fetchPublicPage.mockRejectedValue(new PageFetchError('unsafe-url'))
-    await expect(resolveQuickImport('https://attacker.example.org/book', 'en')).rejects.toThrow('unsafe-url')
-    expect(mocks.searchAniListCandidates).not.toHaveBeenCalled()
-  })
-  it('reports provider failure and preserves available matches from other providers', async () => {
-    mocks.searchAniListCandidates.mockRejectedValue(new Error('timeout'))
-    mocks.searchShikimoriCandidates.mockResolvedValue([{ ...candidate, provider: 'Shikimori', id: 'shikimori:animes:20' }])
-    const result = await resolveQuickImport('Наруто', 'ru', 'anime')
-    expect(result.warnings).toContain('provider-unavailable')
-    expect(result.candidates[0].id).toBe('shikimori:animes:20')
-  })
-  it('consumes provider rejections even when the identification deadline has already expired', async () => {
-    vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(AbortSignal.abort())
-    mocks.searchAniListCandidates.mockRejectedValue(new Error('Aborted provider'))
+  it('returns local matches without scheduling any external provider', async () => {
+    mocks.searchLocalCatalog.mockResolvedValue({ data: [{ ...candidate, id: 'local:123e4567-e89b-42d3-a456-426614174000', provider: 'Local' }], page: 1, hasMore: false, provider: 'Local' })
     const result = await resolveQuickImport('Naruto', 'en', 'anime')
-    expect(result.candidates).toEqual([])
-    expect(result.warnings).toContain('provider-unavailable')
+    expect(result.candidates[0]).toMatchObject({ provider: 'Local', id: 'local:123e4567-e89b-42d3-a456-426614174000' })
+    expect(mocks.searchWikidataCatalog).not.toHaveBeenCalled()
+    for (const operation of [mocks.searchAniListCandidates, mocks.searchJikanCandidates, mocks.searchKitsuCandidates, mocks.searchOpenLibraryCandidates, mocks.searchShikimoriCandidates, mocks.searchTmdbCandidatesByType]) expect(operation).not.toHaveBeenCalled()
   })
-  it.each(['movie', 'series', 'book', 'manhwa', 'manhua'] as const)('routes %s to appropriate catalog APIs', async type => {
-    await resolveQuickImport('Fixture work', 'en', type)
-    if (type === 'book') expect(mocks.searchOpenLibraryCandidates).toHaveBeenCalled()
-    if (type === 'movie' || type === 'series') expect(mocks.searchTmdbCandidatesByType).toHaveBeenCalledWith(['Fixture work'], type === 'series' ? 'tv' : 'movie', expect.anything())
-    if (type === 'manhwa' || type === 'manhua') expect(mocks.searchAniListCandidates).toHaveBeenCalledWith(['Fixture work'], 'MANGA', expect.objectContaining({ countryOfOrigin: type === 'manhwa' ? 'KR' : 'CN' }))
+  it('fails closed when local search is unavailable', async () => {
+    mocks.searchLocalCatalog.mockRejectedValue(new Error('Local catalog search is unavailable.'))
+    await expect(resolveQuickImport('Naruto', 'en', 'anime')).rejects.toMatchObject({ code: 'local-catalog-unavailable' })
+    expect(mocks.searchWikidataCatalog).not.toHaveBeenCalled()
+    for (const operation of [mocks.searchAniListCandidates, mocks.searchJikanCandidates, mocks.searchKitsuCandidates, mocks.searchOpenLibraryCandidates, mocks.searchShikimoriCandidates, mocks.searchTmdbCandidatesByType]) expect(operation).not.toHaveBeenCalled()
+  })
+
+  it('uses a Wikidata match after local miss and stops before provider searches', async () => {
+    mocks.searchWikidataCatalog.mockResolvedValue({ data: [{ ...candidate, id: 'wikidata:Q100', provider: 'Wikidata' }], page: 1, hasMore: false, provider: 'Wikidata' })
+    const result = await resolveQuickImport('Naruto', 'en', 'anime')
+    expect(result.candidates[0]).toMatchObject({ provider: 'Wikidata', id: 'wikidata:Q100' })
+    expect(mocks.searchWikidataCatalog).toHaveBeenCalledWith('Naruto', 'anime', 'en', 8)
+    expect(mocks.searchTmdbCandidatesByType).not.toHaveBeenCalled()
+    expect(mocks.searchOpenLibraryCandidates).not.toHaveBeenCalled()
+  })
+
+  it('fails closed on Wikidata discovery errors without falling through to providers', async () => {
+    mocks.searchWikidataCatalog.mockRejectedValue(new (await import('../lib/wikidata-search')).WikidataDiscoveryError('wikidata-unavailable'))
+    await expect(resolveQuickImport('Naruto', 'en', 'anime')).rejects.toMatchObject({ code: 'wikidata-unavailable' })
+    expect(mocks.searchTmdbCandidatesByType).not.toHaveBeenCalled()
+    expect(mocks.searchOpenLibraryCandidates).not.toHaveBeenCalled()
+  })
+  it.each(['movie', 'series', 'book', 'manhwa', 'manhua'] as const)('routes %s without unauthorized fallbacks', async type => {
+    const result = await resolveQuickImport('Fixture work', 'en', type)
+    expect(mocks.searchOpenLibraryCandidates).not.toHaveBeenCalled()
+    if (type === 'movie' || type === 'series') {
+      expect(mocks.searchTmdbCandidatesByType).toHaveBeenCalledTimes(1)
+      expect(mocks.searchTmdbCandidatesByType).toHaveBeenCalledWith(['Fixture work'], type === 'movie' ? 'movie' : 'tv', expect.objectContaining({ includeDetails: false }))
+    } else {
+      expect(mocks.searchTmdbCandidatesByType).not.toHaveBeenCalled()
+    }
+    if (type === 'manhwa' || type === 'manhua') expect(result.warnings).toContain('provider-policy-disabled')
+    for (const operation of [mocks.searchAniListCandidates, mocks.searchJikanCandidates, mocks.searchKitsuCandidates, mocks.searchShikimoriCandidates]) expect(operation).not.toHaveBeenCalled()
   })
 })
