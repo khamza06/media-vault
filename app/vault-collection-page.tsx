@@ -1,4 +1,5 @@
 import HomeShelvesView from '../components/HomeShelvesView'
+import LibraryLoadError from '../components/LibraryLoadError'
 import SetupNotice from '../components/SetupNotice'
 import { getOrCreateProfile } from './actions/profile'
 import { getItems } from '../lib/data/items'
@@ -19,8 +20,8 @@ export async function VaultCollectionPage({ screen }: { screen: 'home' | 'librar
   ])
   const { data: items, error } = itemsResult
 
-  if (error) {
-    console.error('Error loading focus shelves:', error)
+  if (error || !Array.isArray(items)) {
+    return <LibraryLoadError />
   }
 
   const mediaItems = (items ?? []).map(toMediaItem)

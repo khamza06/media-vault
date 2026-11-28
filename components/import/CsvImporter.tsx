@@ -1,4 +1,5 @@
 'use client'
+import { isCsvRowStructureValid, parseCsvImportNumber, type CsvRowStructure } from '../../lib/csv-import-validation'
 import LocalizedFileInput from '../ui/LocalizedFileInput'
 import { translateError } from '../../lib/ui-i18n'
 
@@ -20,7 +21,7 @@ import AppSelect from '@/components/ui/AppSelect'
 
 const PREVIEW_LIMIT = 250
 
-type CsvRow = Record<string, string>
+type CsvRow = { values: Record<string, string>; structure: CsvRowStructure }
 type CsvParseResult = {
   headers: string[]
   rows: CsvRow[]
@@ -205,23 +206,17 @@ function parseCsv(text: string, locale: import('../../lib/i18n').Locale = 'en'):
     parsedRows.push(currentRow)
   }
 
-  const [rawHeaders, ...rawRows] = parsedRows.filter((row) =>
-    row.some((cell) => cell.trim().length > 0)
-  )
-
-  if (!rawHeaders || rawHeaders.length === 0) {
-    throw new Error(ui(locale, "CSV file has no header row."))
-  }
-
+  const headerIndex = parsedRows.findIndex(row => row.some(cell => cell.trim().length > 0))
+  const rawHeaders = parsedRows[headerIndex]
+  if (!rawHeaders?.length) throw new Error(ui(locale, "CSV file has no header row."))
   const headers = makeUniqueHeaders(rawHeaders, locale)
-  const rows = rawRows
-    .filter((row) => row.some((cell) => cell.trim().length > 0))
-    .map((row) =>
-      headers.reduce<CsvRow>((record, header, index) => {
-        record[header] = row[index] ?? ''
-        return record
-      }, {})
-    )
+  const rows = parsedRows.slice(headerIndex + 1).map((row, index) => ({
+    values: headers.reduce<Record<string, string>>((record, header, cell) => {
+      record[header] = row[cell] ?? ''
+      return record
+    }, {}),
+    structure: { rowNumber: headerIndex + index + 2, expectedCells: headers.length, actualCells: row.length },
+  })).filter(row => Object.values(row.values).some(cell => cell.trim().length > 0))
 
   return { headers, rows }
 }
@@ -272,28 +267,8 @@ function normalizeCandidateType(value: string): CsvImportCandidate['type'] | nul
   }
 }
 
-function normalizeOptionalNumber(value: string, options: { max?: number; min: number }) {
-  const trimmed = value.trim()
-
-  if (!trimmed) {
-    return null
-  }
-
-  const parsed = Number(trimmed)
-
-  if (!Number.isFinite(parsed) || parsed < options.min) {
-    return null
-  }
-
-  if (typeof options.max === 'number' && parsed > options.max) {
-    return null
-  }
-
-  return Math.round(parsed)
-}
-
 function getMappedValue(row: CsvRow, column: string) {
-  return column ? row[column] ?? '' : ''
+  return column ? row.values[column] ?? '' : ''
 }
 
 function toPreviewCandidate(
@@ -304,7 +279,9 @@ function toPreviewCandidate(
   const title = getMappedValue(row, mapping.title).trim()
   const type = normalizeCandidateType(getMappedValue(row, mapping.type))
 
-  if (!title || !type) {
+  const progress = parseCsvImportNumber(getMappedValue(row, mapping.progress), 'progress')
+  const rating = parseCsvImportNumber(getMappedValue(row, mapping.rating), 'rating')
+  if (!title || !type || progress.invalid || rating.invalid || !isCsvRowStructureValid(row.structure)) {
     return null
   }
 
@@ -313,9 +290,10 @@ function toPreviewCandidate(
     external_source: getMappedValue(row, mapping.external_source).trim() || null,
     image_url: getMappedValue(row, mapping.image_url).trim() || null,
     notes: getMappedValue(row, mapping.notes),
-    progress: normalizeOptionalNumber(getMappedValue(row, mapping.progress), { min: 0 }),
-    rating: normalizeOptionalNumber(getMappedValue(row, mapping.rating), { max: 10, min: 1 }),
+    progress: progress.value,
+    rating: rating.value,
     rowIndex,
+    structure: row.structure,
     status: getMappedValue(row, mapping.status).trim() || undefined,
     title,
     type,
@@ -442,6 +420,7 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
     const selectedCandidates = candidates
       .filter((candidate) => selectedIndexes.has(candidate.rowIndex))
       .map((candidate): CsvImportCandidate => ({
+        structure: candidate.structure,
         external_id: candidate.external_id,
         external_source: candidate.external_source,
         image_url: candidate.image_url,
@@ -657,7 +636,7 @@ export default function CsvImporter({ canImport = false }: { canImport?: boolean
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                           <div>
                             <h4 className="font-semibold text-slate-100">{candidate.title}</h4>
-                            <p className="mt-1 text-xs uppercase tracking-[0.18em] text-slate-500"> {ui(locale, "CSV row")} {candidate.rowIndex + 2}
+                            <p className="mt-1 text-xs uppercase tracking-[0.18em] text-slate-500"> {ui(locale, "CSV row")} {candidate.structure?.rowNumber ?? candidate.rowIndex + 2}
                               {candidate.external_source && candidate.external_id
                                 ? ` | ${candidate.external_source} #${candidate.external_id}`
                                 : ''}

@@ -1,5 +1,8 @@
 'use server'
 
+import { isMalImportCandidate } from '../../lib/mal-import-validation'
+import { isCsvRowStructureValid, parseCsvImportNumber, type CsvRowStructure } from '../../lib/csv-import-validation'
+
 import { revalidatePath } from 'next/cache'
 import { createImportDuplicateTracker } from '../../lib/import-duplicates'
 import { readAllOwnedBackupItems } from '../../lib/data/backup-items'
@@ -55,6 +58,7 @@ export type AniListImportCandidate = {
 }
 
 export type CsvImportCandidate = {
+  structure?: CsvRowStructure
   external_id?: string | null
   external_source?: string | null
   image_url?: string | null
@@ -514,8 +518,8 @@ function toAniListImportCandidate(entry: AniListListEntry): AniListImportCandida
   }
 }
 
-function validateCandidate(candidate: MalImportCandidate): ValidatedMalImportItem | null {
-  if (candidate.external_source !== 'myanimelist') {
+function validateCandidate(candidate: unknown): ValidatedMalImportItem | null {
+  if (!isMalImportCandidate(candidate)) {
     return null
   }
 
@@ -545,7 +549,7 @@ function validateCandidate(candidate: MalImportCandidate): ValidatedMalImportIte
     notes: typeof candidate.notes === 'string' ? candidate.notes : '',
     progress: normalizeProgress(candidate.progress),
     rating: normalizeRating(candidate.rating),
-    status: normalizeStatus(candidate.status, type),
+    status: normalizeStatus(candidate.status ?? undefined, type),
     title,
     type,
   }
@@ -735,10 +739,13 @@ function sanitizeCsvText(value: unknown) {
 }
 
 function validateCsvCandidate(candidate: CsvImportCandidate): ValidatedCsvImportItem | null {
+  if (!candidate || typeof candidate !== 'object' || !isCsvRowStructureValid(candidate.structure)) return null
   const title = sanitizeCsvText(candidate.title)
   const type = normalizeCsvMediaType(candidate.type)
+  const progress = parseCsvImportNumber(candidate.progress, 'progress')
+  const rating = parseCsvImportNumber(candidate.rating, 'rating')
 
-  if (!title || !type) {
+  if (!title || !type || progress.invalid || rating.invalid) {
     return null
   }
 
@@ -747,8 +754,8 @@ function validateCsvCandidate(candidate: CsvImportCandidate): ValidatedCsvImport
     externalSource: sanitizeCsvExternalSource(candidate.external_source),
     image_url: sanitizeCsvText(candidate.image_url ?? '') || null,
     notes: typeof candidate.notes === 'string' ? candidate.notes : '',
-    progress: normalizeProgress(candidate.progress),
-    rating: normalizeRating(candidate.rating),
+    progress: progress.value ?? 0,
+    rating: rating.value,
     status: normalizeCsvStatus(candidate.status, type),
     title,
     type,
